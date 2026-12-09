@@ -17,18 +17,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -44,9 +48,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,8 +68,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -358,85 +366,119 @@ fun AlarmRingingScreen(
     )
     var customSnoozeInput by remember { mutableStateOf(task.snoozeMinutes.toString()) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = priorityAccent,
+        unfocusedBorderColor = Color(0xFF2B3A52),
+        focusedLabelColor = priorityAccent,
+        unfocusedLabelColor = Color(0xFF94A3B8),
+        focusedTextColor = Color(0xFFF8FAFC),
+        unfocusedTextColor = Color(0xFFF1F5F9),
+        cursorColor = priorityAccent
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF090D16), Color(0xFF111827), Color(0xFF0B0F17))
+                    colors = listOf(Color(0xFF060911), Color(0xFF0E1626), Color(0xFF070B13))
                 )
             )
             .verticalScroll(scrollState)
-            .padding(20.dp),
+            .padding(horizontal = 20.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Top Brand, Priority Pill & Clock
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TatkshanaBrandBadge(sizeDp = 36)
+                TatkshanaBrandBadge(sizeDp = 40)
                 Spacer(modifier = Modifier.width(10.dp))
                 Surface(
-                    color = priorityAccent.copy(alpha = 0.16f),
+                    color = priorityAccent.copy(alpha = 0.14f),
                     shape = CircleShape,
-                    modifier = Modifier.border(1.dp, priorityAccent.copy(alpha = 0.45f), CircleShape)
+                    border = BorderStroke(1.dp, priorityAccent.copy(alpha = 0.55f))
                 ) {
-                    Text(
-                        text = task.priority.label.uppercase(),
-                        color = priorityAccent,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(priorityAccent)
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = task.priority.label.uppercase(),
+                            color = priorityAccent,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
                 }
             }
 
-            Text(
-                text = timeFormatter.format(Date()),
-                color = Color(0xFF94A3B8),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
+            Surface(
+                color = Color(0xFF141E30),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFF26354C))
+            ) {
+                Text(
+                    text = timeFormatter.format(Date()),
+                    color = Color(0xFFF1F5F9),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
         }
 
+        // Hero Alarm Card
         Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF161F31)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, priorityAccent.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF121B2C)),
+            border = BorderStroke(1.5.dp, priorityAccent.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(22.dp)) {
                 Text(
-                    text = "ACTIVE ALARM",
+                    text = "TATKSHANA • ACTIVE ALARM",
                     color = priorityAccent,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 11.sp,
-                    letterSpacing = 1.sp
+                    letterSpacing = 1.3.sp
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = task.title,
-                    fontSize = 26.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFF8FAFC)
+                    color = Color(0xFFF8FAFC),
+                    lineHeight = 36.sp
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = Color(0xFF223047))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Stop Rule: ${task.priority.dismissalRule}",
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8)
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFE2E8F0)
                 )
                 Text(
                     text = if (task.priority == PriorityLevel.NORMAL || task.priority == PriorityLevel.MEDIUM) {
-                        "Tip: Press Volume or Power button to mute sound (vibration stops at 30s)"
+                        "Volume or Power button silences sound (vibration stops at 30s)"
                     } else {
-                        "Tip: Press Volume or Power button to silence sound (vibration stays active)"
+                        "Volume or Power button silences sound (vibration remains active)"
                     },
-                    fontSize = 11.sp,
-                    color = Color(0xFF64748B),
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8),
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -444,24 +486,24 @@ fun AlarmRingingScreen(
 
         if (task.notes.isNotBlank()) {
             Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, Color(0xFF283548), RoundedCornerShape(18.dp))
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111928)),
+                border = BorderStroke(1.dp, Color(0xFF23324A)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = "TASK NOTES",
-                        fontWeight = FontWeight.Bold,
+                        text = "NOTES",
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 11.sp,
                         color = Color(0xFF38BDF8),
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 1.1.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = task.notes,
                         fontSize = 15.sp,
+                        lineHeight = 22.sp,
                         color = Color(0xFFE2E8F0)
                     )
                 }
@@ -470,32 +512,46 @@ fun AlarmRingingScreen(
 
         if (todos.isNotEmpty()) {
             Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, Color(0xFF283548), RoundedCornerShape(18.dp))
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111928)),
+                border = BorderStroke(1.dp, Color(0xFF23324A)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "CHECKLIST (${todos.count { it.isDone }}/${todos.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = Color(0xFFF8FAFC)
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "CHECKLIST",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            color = Color(0xFF38BDF8),
+                            letterSpacing = 1.1.sp
+                        )
+                        Text(
+                            text = "${todos.count { it.isDone }}/${todos.size} done",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
                     todos.forEachIndexed { index, item ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF0B111D))
+                                .border(1.dp, Color(0xFF1E2B40), RoundedCornerShape(14.dp))
                                 .clickable {
                                     todos[index] = item.copy(isDone = !item.isDone)
                                 }
-                                .padding(vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         ) {
                             Checkbox(
                                 checked = item.isDone,
@@ -511,6 +567,7 @@ fun AlarmRingingScreen(
                             Text(
                                 text = item.text,
                                 fontSize = 15.sp,
+                                textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
                                 color = if (item.isDone) Color(0xFF64748B) else Color(0xFFF1F5F9)
                             )
                         }
@@ -522,26 +579,26 @@ fun AlarmRingingScreen(
         when (task.priority) {
             PriorityLevel.HIGH -> {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1A11)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1710)),
+                    border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "HIGH PRIORITY VERIFICATION",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = Color(0xFFFBBF24)
+                            text = "HIGH PRIORITY CHALLENGE",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFFBBF24),
+                            letterSpacing = 1.1.sp
                         )
                         Text(
-                            text = "Solve $numA + $numB to unlock dismiss",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
+                            text = "Solve $numA + $numB to stop alarm",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
                             color = Color(0xFFF8FAFC)
                         )
                         OutlinedTextField(
@@ -549,6 +606,8 @@ fun AlarmRingingScreen(
                             onValueChange = { mathAnswer = it },
                             label = { Text("Enter Answer") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -557,21 +616,21 @@ fun AlarmRingingScreen(
 
             PriorityLevel.CRITICAL -> {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF211216)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, Color(0xFFF87171).copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1115)),
+                    border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "CRITICAL PROOF & GRADING",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = Color(0xFFF87171)
+                            text = "CRITICAL PHOTO PROOF & GRADING",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFF87171),
+                            letterSpacing = 1.1.sp
                         )
 
                         Button(
@@ -590,8 +649,10 @@ fun AlarmRingingScreen(
                                 containerColor = Color(0xFF38BDF8),
                                 contentColor = Color(0xFF06131C)
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
                         ) {
                             Text(
                                 text = if (proofBitmap == null) "Capture Proof Photo" else "Retake Proof Photo",
@@ -603,16 +664,17 @@ fun AlarmRingingScreen(
                             Image(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = "Proof Photo",
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(210.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                             )
                         }
 
                         Text(
-                            text = "Grade Your Task Completion",
-                            fontWeight = FontWeight.SemiBold,
+                            text = "Grade Your Completion",
+                            fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = Color(0xFFF1F5F9)
                         )
@@ -621,8 +683,16 @@ fun AlarmRingingScreen(
                                 selected = selectedGrade == grade,
                                 onClick = { selectedGrade = grade },
                                 colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color(0xFF141B29),
+                                    labelColor = Color(0xFFCBD5E1),
                                     selectedContainerColor = Color(0xFFF87171).copy(alpha = 0.22f),
                                     selectedLabelColor = Color(0xFFF8FAFC)
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedGrade == grade,
+                                    borderColor = Color(0xFF2A3950),
+                                    selectedBorderColor = Color(0xFFF87171)
                                 ),
                                 label = { Text(grade) },
                                 modifier = Modifier.fillMaxWidth()
@@ -635,6 +705,7 @@ fun AlarmRingingScreen(
             else -> Unit
         }
 
+        // Primary Stop / Complete Button
         Button(
             onClick = {
                 val finalGrade = if (task.priority == PriorityLevel.CRITICAL) selectedGrade else null
@@ -644,45 +715,49 @@ fun AlarmRingingScreen(
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFF22C55E),
                 contentColor = Color(0xFF052E16),
-                disabledContainerColor = Color(0xFF1E293B),
+                disabledContainerColor = Color(0xFF182234),
                 disabledContentColor = Color(0xFF64748B)
             ),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
+                .height(60.dp)
         ) {
             Text(
                 text = if (canDismiss) "STOP ALARM & MARK COMPLETE" else "COMPLETE REQUIREMENTS ABOVE TO STOP",
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 14.sp
+                fontSize = 14.sp,
+                letterSpacing = 0.4.sp
             )
         }
 
+        // Snooze Card
         Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Color(0xFF283548), RoundedCornerShape(18.dp))
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF111928)),
+            border = BorderStroke(1.dp, Color(0xFF23324A)),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "SNOOZE ALARM",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8)
+                    text = "SNOOZE",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 11.sp,
+                    color = Color(0xFF94A3B8),
+                    letterSpacing = 1.1.sp
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(snoozePresets) { (label, mins) ->
                         OutlinedButton(
                             onClick = { onSnooze(mins) },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF2B3A52)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text(label, color = Color(0xFFF1F5F9))
+                            Text(label, color = Color(0xFFF1F5F9), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -695,6 +770,8 @@ fun AlarmRingingScreen(
                         onValueChange = { customSnoozeInput = it },
                         label = { Text("Custom Mins") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(
@@ -702,7 +779,9 @@ fun AlarmRingingScreen(
                             val mins = customSnoozeInput.toIntOrNull()?.coerceAtLeast(1) ?: 5
                             onSnooze(mins)
                         },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                     ) {
                         Text("Snooze Custom", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
                     }

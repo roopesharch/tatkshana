@@ -5,15 +5,20 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
+import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
@@ -32,6 +37,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 class AlarmService : Service() {
 
@@ -41,11 +47,50 @@ class AlarmService : Service() {
     private var activeTaskId: String? = null
     private var soundSilencedManually: Boolean = false
     private var isRingingUiVisible: Boolean = false
+    private var isScreenOffReceiverRegistered: Boolean = false
+    private var isVolumeObserverRegistered: Boolean = false
+
+    private var lastAlarmVolume: Int = Int.MIN_VALUE
+    private var lastMusicVolume: Int = Int.MIN_VALUE
+    private var lastRingVolume: Int = Int.MIN_VALUE
 
     private var windowManager: WindowManager? = null
     private var topOverlayView: View? = null
 
     private val timeoutHandler = Handler(Looper.getMainLooper())
+
+    private val volumeContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            super.onChange(selfChange, uri)
+            if (!isRinging || mediaPlayer == null || soundSilencedManually) return
+
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val currentAlarm = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            val currentMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val currentRing = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+
+            if (currentAlarm != lastAlarmVolume ||
+                currentMusic != lastMusicVolume ||
+                currentRing != lastRingVolume
+            ) {
+                lastAlarmVolume = currentAlarm
+                lastMusicVolume = currentMusic
+                lastRingVolume = currentRing
+
+                soundSilencedManually = true
+                silenceAlarmSound()
+            }
+        }
+    }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                soundSilencedManually = true
+                silenceAlarmSound()
+            }
+        }
+    }
 
     private val stopSoundAfter30sRunnable = Runnable {
         if (isNormalOrMedium(activePriority) && !soundSilencedManually) {
@@ -76,10 +121,76 @@ class AlarmService : Service() {
         }
     }
 
+    private fun snapshotVolumes() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        lastAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        lastMusicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        lastRingVolume = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+    }
+
+    private fun registerVolumeObserver() {
+        if (isVolumeObserverRegistered) return
+        try {
+            snapshotVolumes()
+            contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeContentObserver
+            )
+            isVolumeObserverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterVolumeObserver() {
+        if (!isVolumeObserverRegistered) return
+        try {
+            contentResolver.unregisterContentObserver(volumeContentObserver)
+        } catch (_: Exception) {
+        }
+        isVolumeObserverRegistered = false
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (isScreenOffReceiverRegistered) return
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isScreenOffReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        if (!isScreenOffReceiverRegistered) return
+        try {
+            unregisterReceiver(screenOffReceiver)
+        } catch (_: Exception) {
+        }
+        isScreenOffReceiverRegistered = false
+    }
+
     private fun clearRingingState() {
         isRinging = false
         currentRingingTaskId = null
         activeTaskId = null
+    }
+
+    private fun priorityHexColor(priority: PriorityLevel): String {
+        return when (priority) {
+            PriorityLevel.NORMAL -> "#34D399"
+            PriorityLevel.MEDIUM -> "#38BDF8"
+            PriorityLevel.HIGH -> "#FBBF24"
+            PriorityLevel.CRITICAL -> "#F87171"
+        }
+    }
+
+    private fun openFullRingingPage(taskId: String) {
+        AlarmLifecycleController.launchRingingPopup(this, taskId)
     }
 
     private fun removeTopOverlayBanner() {
@@ -121,35 +232,89 @@ class AlarmService : Service() {
 
             val density = resources.displayMetrics.density
             fun dp(value: Int): Int = (value * density).toInt()
+            val accentColor = Color.parseColor(priorityHexColor(task.priority))
 
             try {
-                val cardBackground = GradientDrawable().apply {
-                    setColor(Color.parseColor("#141C2B"))
-                    cornerRadius = dp(16).toFloat()
-                    setStroke(dp(2), Color.parseColor("#38BDF8"))
+                val cardSurface = GradientDrawable().apply {
+                    setColor(Color.parseColor("#111827"))
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), Color.parseColor("#2A3950"))
+                }
+
+                val leftAccentBar = GradientDrawable().apply {
+                    setColor(accentColor)
+                    cornerRadius = dp(22).toFloat()
+                }
+
+                val cardDrawable = LayerDrawable(arrayOf(leftAccentBar, cardSurface)).apply {
+                    setLayerInset(1, dp(5), 0, 0, 0)
+                }
+
+                val pillDrawable = GradientDrawable().apply {
+                    setColor(Color.parseColor("#182234"))
+                    cornerRadius = dp(999).toFloat()
+                    setStroke(dp(1), accentColor)
+                }
+
+                val silentBtnDrawable = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E293B"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor("#334155"))
+                }
+
+                val snoozeBtnDrawable = GradientDrawable().apply {
+                    setColor(Color.parseColor("#38BDF8"))
+                    cornerRadius = dp(12).toFloat()
                 }
 
                 val root = LinearLayout(this@AlarmService).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = cardBackground
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    elevation = dp(14).toFloat()
+                    background = cardDrawable
+                    setPadding(dp(18), dp(14), dp(16), dp(14))
+                    elevation = dp(18).toFloat()
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        openFullRingingPage(task.id)
+                    }
+                }
+
+                val headerRow = LinearLayout(this@AlarmService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                 }
 
                 val badgeText = TextView(this@AlarmService).apply {
-                    text = "TATKSHANA ALARM • ${task.priority.label.uppercase()}"
-                    setTextColor(Color.parseColor("#38BDF8"))
+                    text = "${task.priority.label.uppercase()} ALARM"
+                    background = pillDrawable
+                    setTextColor(accentColor)
+                    textSize = 10f
+                    setTypeface(typeface, Typeface.BOLD)
+                    letterSpacing = 0.08f
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setOnClickListener { openFullRingingPage(task.id) }
+                }
+
+                val openCueText = TextView(this@AlarmService).apply {
+                    text = "Tap to open ›"
+                    setTextColor(Color.parseColor("#94A3B8"))
                     textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
+                    setPadding(dp(10), 0, 0, 0)
+                    setOnClickListener { openFullRingingPage(task.id) }
                 }
+
+                headerRow.addView(badgeText)
+                headerRow.addView(openCueText)
 
                 val titleText = TextView(this@AlarmService).apply {
                     text = task.title
                     setTextColor(Color.parseColor("#F8FAFC"))
-                    textSize = 16f
+                    textSize = 18f
                     setTypeface(typeface, Typeface.BOLD)
                     maxLines = 1
-                    setPadding(0, dp(2), 0, dp(8))
+                    setPadding(0, dp(8), 0, dp(12))
+                    setOnClickListener { openFullRingingPage(task.id) }
                 }
 
                 val buttonRow = LinearLayout(this@AlarmService).apply {
@@ -157,24 +322,24 @@ class AlarmService : Service() {
                     gravity = Gravity.END
                 }
 
-                val stopBtn = Button(this@AlarmService).apply {
-                    text = if (isNormalOrMedium(task.priority)) "Turn Off" else "Open & Stop"
+                val silentBtn = Button(this@AlarmService).apply {
+                    text = "Silent"
                     textSize = 12f
-                    setTextColor(Color.parseColor("#052E16"))
-                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#22C55E"))
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    isAllCaps = false
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    background = silentBtnDrawable
+                    backgroundTintList = null
+                    minimumHeight = 0
+                    minHeight = 0
+                    setPadding(dp(14), dp(7), dp(14), dp(7))
                     setOnClickListener {
-                        removeTopOverlayBanner()
                         try {
-                            if (isNormalOrMedium(task.priority)) {
-                                stopAlarmPlayback()
-                                AlarmLifecycleController.onAlarmDismissed(this@AlarmService, task.id)
-                                AlarmRingingActivity.closeRingingScreen()
-                                clearRingingState()
-                                stopSelf()
-                            } else {
-                                isRingingUiVisible = true
-                                AlarmLifecycleController.launchRingingPopup(this@AlarmService, task.id)
+                            soundSilencedManually = true
+                            silenceAlarmSound()
+                            if (!isNormalOrMedium(task.priority)) {
+                                ensureVibrationRunning()
+                                scheduleHighCritical7mVibrationCap()
                             }
                         } catch (_: Exception) {
                         }
@@ -184,9 +349,14 @@ class AlarmService : Service() {
                 val snoozeBtn = Button(this@AlarmService).apply {
                     text = "Snooze ${task.snoozeMinutes}m"
                     textSize = 12f
-                    setTextColor(Color.parseColor("#F8FAFC"))
-                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#283548"))
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    isAllCaps = false
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#06131C"))
+                    background = snoozeBtnDrawable
+                    backgroundTintList = null
+                    minimumHeight = 0
+                    minHeight = 0
+                    setPadding(dp(14), dp(7), dp(14), dp(7))
                     setOnClickListener {
                         removeTopOverlayBanner()
                         try {
@@ -200,36 +370,15 @@ class AlarmService : Service() {
                     }
                 }
 
-                val expandBtn = Button(this@AlarmService).apply {
-                    text = "Full Screen"
-                    textSize = 12f
-                    setTextColor(Color.parseColor("#06131C"))
-                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    setOnClickListener {
-                        removeTopOverlayBanner()
-                        try {
-                            isRingingUiVisible = true
-                            AlarmLifecycleController.launchRingingPopup(this@AlarmService, task.id)
-                        } catch (_: Exception) {
-                        }
-                    }
+                val spacer = View(this@AlarmService).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(10), 1)
                 }
 
-                val spacer1 = View(this@AlarmService).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(6), 1)
-                }
-                val spacer2 = View(this@AlarmService).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(6), 1)
-                }
-
-                buttonRow.addView(stopBtn)
-                buttonRow.addView(spacer1)
+                buttonRow.addView(silentBtn)
+                buttonRow.addView(spacer)
                 buttonRow.addView(snoozeBtn)
-                buttonRow.addView(spacer2)
-                buttonRow.addView(expandBtn)
 
-                root.addView(badgeText)
+                root.addView(headerRow)
                 root.addView(titleText)
                 root.addView(buttonRow)
 
@@ -253,7 +402,7 @@ class AlarmService : Service() {
                 ).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     x = 0
-                    y = dp(32)
+                    y = dp(28)
                 }
 
                 wm.addView(root, layoutParams)
@@ -264,7 +413,16 @@ class AlarmService : Service() {
         }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        registerScreenOffReceiver()
+        registerVolumeObserver()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        registerScreenOffReceiver()
+        registerVolumeObserver()
+
         when (intent?.action) {
             "STOP_ALARM_ONLY" -> {
                 removeTopOverlayBanner()
@@ -342,7 +500,7 @@ class AlarmService : Service() {
                     ensureVibrationRunning()
                     scheduleHighCritical7mVibrationCap()
                     if (!taskId.isNullOrBlank()) {
-                        AlarmLifecycleController.launchRingingPopup(this, taskId)
+                        openFullRingingPage(taskId)
                     }
                     return START_STICKY
                 }
@@ -501,12 +659,20 @@ class AlarmService : Service() {
         )
     }
 
+    private fun buildAlarmAudioAttributes(): AudioAttributes {
+        return AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+    }
+
     private fun startAlarmPlayback(task: ReminderTask) {
         stopAlarmPlayback()
 
         activePriority = task.priority
         activeTaskId = task.id
         soundSilencedManually = false
+        snapshotVolumes()
 
         val defaultUri = RingtoneManager.getDefaultUri(
             RingtoneManager.TYPE_ALARM
@@ -537,13 +703,7 @@ class AlarmService : Service() {
 
         try {
             mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-
+                setAudioAttributes(buildAlarmAudioAttributes())
                 setDataSource(this@AlarmService, targetUri)
                 isLooping = true
                 prepare()
@@ -552,13 +712,7 @@ class AlarmService : Service() {
         } catch (_: Exception) {
             try {
                 mediaPlayer = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-
+                    setAudioAttributes(buildAlarmAudioAttributes())
                     setDataSource(this@AlarmService, defaultUri)
                     isLooping = true
                     prepare()
@@ -662,6 +816,8 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterVolumeObserver()
+        unregisterScreenOffReceiver()
         isRingingUiVisible = false
         removeTopOverlayBanner()
         clearRingingState()
