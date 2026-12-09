@@ -86,12 +86,15 @@ class AlarmRingingActivity : ComponentActivity() {
 
     private var isScreenOffReceiverRegistered = false
     private var activeTaskId: String? = null
+    private var activePriority: PriorityLevel = PriorityLevel.NORMAL
     private var isHandledAction: Boolean = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                muteAlarmSoundKeepVibration()
+                if (activePriority != PriorityLevel.CRITICAL) {
+                    muteAlarmSoundKeepVibration()
+                }
             }
         }
     }
@@ -113,6 +116,7 @@ class AlarmRingingActivity : ComponentActivity() {
             return
         }
 
+        activePriority = task.priority
         registerScreenOffReceiver()
         AlarmLifecycleController.setRingingUiVisible(this, true, task.id)
 
@@ -179,6 +183,7 @@ class AlarmRingingActivity : ComponentActivity() {
             ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
         if (!newTaskId.isNullOrBlank()) {
             activeTaskId = newTaskId
+            TaskStorage.getTaskById(this, newTaskId)?.let { activePriority = it.priority }
             isHandledAction = false
         }
         AlarmLifecycleController.setRingingUiVisible(this, true, activeTaskId)
@@ -242,6 +247,9 @@ class AlarmRingingActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (activePriority == PriorityLevel.CRITICAL) {
+                return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN) {
                 muteAlarmSoundKeepVibration()
             }
@@ -252,6 +260,9 @@ class AlarmRingingActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (activePriority == PriorityLevel.CRITICAL) {
+                return true
+            }
             muteAlarmSoundKeepVibration()
             return true
         }
@@ -259,6 +270,7 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 
     private fun muteAlarmSoundKeepVibration() {
+        if (activePriority == PriorityLevel.CRITICAL) return
         AlarmLifecycleController.muteSoundKeepVibration(this, activeTaskId)
     }
 
@@ -388,7 +400,6 @@ fun AlarmRingingScreen(
             .padding(horizontal = 20.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top Brand, Priority Pill & Clock
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -439,7 +450,6 @@ fun AlarmRingingScreen(
             }
         }
 
-        // Hero Alarm Card
         Card(
             shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF121B2C)),
@@ -472,10 +482,10 @@ fun AlarmRingingScreen(
                     color = Color(0xFFE2E8F0)
                 )
                 Text(
-                    text = if (task.priority == PriorityLevel.NORMAL || task.priority == PriorityLevel.MEDIUM) {
-                        "Volume or Power button silences sound (vibration stops at 30s)"
-                    } else {
-                        "Volume or Power button silences sound (vibration remains active)"
+                    text = when (task.priority) {
+                        PriorityLevel.NORMAL -> "Silent button turns off alarm; Volume button silences sound & keeps vibration"
+                        PriorityLevel.MEDIUM, PriorityLevel.HIGH -> "Silent or Volume button silences sound while keeping vibration until completed"
+                        PriorityLevel.CRITICAL -> "Critical alarm rings with sound & vibration up to 5 minutes until completed"
                     },
                     fontSize = 12.sp,
                     color = Color(0xFF94A3B8),
@@ -705,7 +715,6 @@ fun AlarmRingingScreen(
             else -> Unit
         }
 
-        // Primary Stop / Complete Button
         Button(
             onClick = {
                 val finalGrade = if (task.priority == PriorityLevel.CRITICAL) selectedGrade else null
@@ -731,7 +740,6 @@ fun AlarmRingingScreen(
             )
         }
 
-        // Snooze Card
         Card(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF111928)),

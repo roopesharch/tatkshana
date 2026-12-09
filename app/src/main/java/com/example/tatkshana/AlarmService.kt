@@ -63,6 +63,7 @@ class AlarmService : Service() {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
             super.onChange(selfChange, uri)
             if (!isRinging || mediaPlayer == null || soundSilencedManually) return
+            if (activePriority == PriorityLevel.CRITICAL) return
 
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             val currentAlarm = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
@@ -77,8 +78,7 @@ class AlarmService : Service() {
                 lastMusicVolume = currentMusic
                 lastRingVolume = currentRing
 
-                soundSilencedManually = true
-                silenceAlarmSound()
+                handleMuteSoundKeepVibration()
             }
         }
     }
@@ -86,20 +86,37 @@ class AlarmService : Service() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                soundSilencedManually = true
-                silenceAlarmSound()
+                if (activePriority == PriorityLevel.CRITICAL) return
+                handleMuteSoundKeepVibration()
             }
         }
     }
 
     private val stopSoundAfter30sRunnable = Runnable {
-        if (isNormalOrMedium(activePriority) && !soundSilencedManually) {
+        if (activePriority == PriorityLevel.NORMAL && !soundSilencedManually) {
             silenceAlarmSound()
         }
     }
 
     private val autoExpireNormalMediumAfter1mRunnable = Runnable {
-        if (isNormalOrMedium(activePriority)) {
+        if (activePriority == PriorityLevel.NORMAL || activePriority == PriorityLevel.MEDIUM) {
+            val taskId = activeTaskId
+            removeTopOverlayBanner()
+            stopAlarmPlayback()
+            if (!taskId.isNullOrBlank()) {
+                try {
+                    AlarmLifecycleController.completeFromPopupSilence(this, taskId)
+                } catch (_: Exception) {
+                }
+            }
+            AlarmRingingActivity.closeRingingScreen()
+            clearRingingState()
+            stopSelf()
+        }
+    }
+
+    private val autoExpireCriticalAfter5mRunnable = Runnable {
+        if (activePriority == PriorityLevel.CRITICAL) {
             val taskId = activeTaskId
             removeTopOverlayBanner()
             stopAlarmPlayback()
@@ -116,9 +133,33 @@ class AlarmService : Service() {
     }
 
     private val stopHighCriticalVibrationAfter7mRunnable = Runnable {
-        if (!isNormalOrMedium(activePriority)) {
+        if (activePriority == PriorityLevel.HIGH || activePriority == PriorityLevel.CRITICAL) {
             stopVibration()
         }
+    }
+
+    private fun handleMuteSoundKeepVibration() {
+        if (activePriority == PriorityLevel.CRITICAL) return
+        soundSilencedManually = true
+        silenceAlarmSound()
+        ensureVibrationRunning()
+        if (activePriority == PriorityLevel.HIGH) {
+            scheduleHighCritical7mVibrationCap()
+        }
+    }
+
+    private fun turnOffAlarmCompletely(taskId: String?) {
+        removeTopOverlayBanner()
+        stopAlarmPlayback()
+        if (!taskId.isNullOrBlank()) {
+            try {
+                AlarmLifecycleController.onAlarmDismissed(this, taskId)
+            } catch (_: Exception) {
+            }
+        }
+        AlarmRingingActivity.closeRingingScreen()
+        clearRingingState()
+        stopSelf()
     }
 
     private fun snapshotVolumes() {
@@ -322,28 +363,45 @@ class AlarmService : Service() {
                     gravity = Gravity.END
                 }
 
-                val silentBtn = Button(this@AlarmService).apply {
-                    text = "Silent"
-                    textSize = 12f
-                    isAllCaps = false
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#E2E8F0"))
-                    background = silentBtnDrawable
-                    backgroundTintList = null
-                    minimumHeight = 0
-                    minHeight = 0
-                    setPadding(dp(14), dp(7), dp(14), dp(7))
-                    setOnClickListener {
-                        try {
-                            soundSilencedManually = true
-                            silenceAlarmSound()
-                            if (!isNormalOrMedium(task.priority)) {
-                                ensureVibrationRunning()
-                                scheduleHighCritical7mVibrationCap()
+                val showSilentButton = task.priority != PriorityLevel.CRITICAL
+
+                if (showSilentButton) {
+                    val silentBtn = Button(this@AlarmService).apply {
+                        text = "Silent"
+                        textSize = 12f
+                        isAllCaps = false
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        background = silentBtnDrawable
+                        backgroundTintList = null
+                        minimumHeight = 0
+                        minHeight = 0
+                        setPadding(dp(14), dp(7), dp(14), dp(7))
+                        setOnClickListener {
+                            try {
+                                when (task.priority) {
+                                    PriorityLevel.NORMAL -> {
+                                        turnOffAlarmCompletely(task.id)
+                                    }
+
+                                    PriorityLevel.MEDIUM,
+                                    PriorityLevel.HIGH -> {
+                                        handleMuteSoundKeepVibration()
+                                        openFullRingingPage(task.id)
+                                    }
+
+                                    PriorityLevel.CRITICAL -> Unit
+                                }
+                            } catch (_: Exception) {
                             }
-                        } catch (_: Exception) {
                         }
                     }
+                    buttonRow.addView(silentBtn)
+
+                    val spacer = View(this@AlarmService).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(10), 1)
+                    }
+                    buttonRow.addView(spacer)
                 }
 
                 val snoozeBtn = Button(this@AlarmService).apply {
@@ -370,12 +428,6 @@ class AlarmService : Service() {
                     }
                 }
 
-                val spacer = View(this@AlarmService).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(10), 1)
-                }
-
-                buttonRow.addView(silentBtn)
-                buttonRow.addView(spacer)
                 buttonRow.addView(snoozeBtn)
 
                 root.addView(headerRow)
@@ -436,17 +488,7 @@ class AlarmService : Service() {
                 val taskId = intent.getStringExtra("TASK_ID")
                     ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
                     ?: activeTaskId
-                removeTopOverlayBanner()
-                stopAlarmPlayback()
-                if (!taskId.isNullOrBlank()) {
-                    try {
-                        AlarmLifecycleController.onAlarmDismissed(this, taskId)
-                    } catch (_: Exception) {
-                    }
-                }
-                AlarmRingingActivity.closeRingingScreen()
-                clearRingingState()
-                stopSelf()
+                turnOffAlarmCompletely(taskId)
                 return START_NOT_STICKY
             }
 
@@ -469,55 +511,31 @@ class AlarmService : Service() {
                 val task = taskId?.let { TaskStorage.getTaskById(this, it) }
                 val priority = task?.priority ?: activePriority
 
-                removeTopOverlayBanner()
-
-                if (isNormalOrMedium(priority)) {
-                    stopAlarmPlayback()
-                    if (!taskId.isNullOrBlank()) {
-                        try {
-                            AlarmLifecycleController.completeFromPopupSilence(this, taskId)
-                        } catch (_: Exception) {
-                        }
-                    }
-                    AlarmRingingActivity.closeRingingScreen()
-                    clearRingingState()
-                    try {
-                        val mainIntent = Intent(this, MainActivity::class.java).apply {
-                            addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            )
-                        }
-                        startActivity(mainIntent)
-                    } catch (_: Exception) {
-                    }
-                    stopSelf()
-                    return START_NOT_STICKY
-                } else {
-                    soundSilencedManually = true
-                    silenceAlarmSound()
-                    ensureVibrationRunning()
-                    scheduleHighCritical7mVibrationCap()
+                if (priority == PriorityLevel.CRITICAL) {
                     if (!taskId.isNullOrBlank()) {
                         openFullRingingPage(taskId)
                     }
                     return START_STICKY
                 }
+
+                if (priority == PriorityLevel.NORMAL) {
+                    turnOffAlarmCompletely(taskId)
+                    return START_NOT_STICKY
+                }
+
+                removeTopOverlayBanner()
+                handleMuteSoundKeepVibration()
+                if (!taskId.isNullOrBlank()) {
+                    openFullRingingPage(taskId)
+                }
+                return START_STICKY
             }
 
             "MUTE_SOUND_KEEP_VIBRATION",
             AlarmLifecycleController.ACTION_MUTE_SOUND_KEEP_VIBRATION -> {
-                soundSilencedManually = true
-                silenceAlarmSound()
-
-                if (isNormalOrMedium(activePriority)) {
-                    ensureVibrationRunning()
-                } else {
-                    ensureVibrationRunning()
-                    scheduleHighCritical7mVibrationCap()
+                if (activePriority != PriorityLevel.CRITICAL) {
+                    handleMuteSoundKeepVibration()
                 }
-
                 return START_STICKY
             }
         }
@@ -592,13 +610,7 @@ class AlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val silenceActionLabel = if (isNormalOrMedium(task.priority)) {
-            "Turn Off"
-        } else {
-            "Silence & Open"
-        }
-
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Tatkshana • ${task.priority.label}")
             .setContentText("${task.title} — Tap to open alarm & stop")
@@ -614,12 +626,21 @@ class AlarmService : Service() {
                 "Snooze",
                 snoozePagePendingIntent
             )
-            .addAction(
+
+        if (task.priority != PriorityLevel.CRITICAL) {
+            val silenceActionLabel = if (task.priority == PriorityLevel.NORMAL) {
+                "Turn Off"
+            } else {
+                "Silent & Open"
+            }
+            builder.addAction(
                 android.R.drawable.ic_lock_silent_mode,
                 silenceActionLabel,
                 silencePendingIntent
             )
-            .build()
+        }
+
+        val notification = builder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -640,14 +661,10 @@ class AlarmService : Service() {
         return START_STICKY
     }
 
-    private fun isNormalOrMedium(priority: PriorityLevel): Boolean {
-        return priority == PriorityLevel.NORMAL ||
-                priority == PriorityLevel.MEDIUM
-    }
-
     private fun clearTimers() {
         timeoutHandler.removeCallbacks(stopSoundAfter30sRunnable)
         timeoutHandler.removeCallbacks(autoExpireNormalMediumAfter1mRunnable)
+        timeoutHandler.removeCallbacks(autoExpireCriticalAfter5mRunnable)
         timeoutHandler.removeCallbacks(stopHighCriticalVibrationAfter7mRunnable)
     }
 
@@ -724,15 +741,33 @@ class AlarmService : Service() {
 
         ensureVibrationRunning()
 
-        if (isNormalOrMedium(activePriority)) {
-            timeoutHandler.postDelayed(
-                stopSoundAfter30sRunnable,
-                THIRTY_SECONDS_MILLIS
-            )
-            timeoutHandler.postDelayed(
-                autoExpireNormalMediumAfter1mRunnable,
-                ONE_MINUTE_MILLIS
-            )
+        when (activePriority) {
+            PriorityLevel.NORMAL -> {
+                timeoutHandler.postDelayed(
+                    stopSoundAfter30sRunnable,
+                    THIRTY_SECONDS_MILLIS
+                )
+                timeoutHandler.postDelayed(
+                    autoExpireNormalMediumAfter1mRunnable,
+                    ONE_MINUTE_MILLIS
+                )
+            }
+
+            PriorityLevel.MEDIUM -> {
+                timeoutHandler.postDelayed(
+                    autoExpireNormalMediumAfter1mRunnable,
+                    ONE_MINUTE_MILLIS
+                )
+            }
+
+            PriorityLevel.HIGH -> Unit
+
+            PriorityLevel.CRITICAL -> {
+                timeoutHandler.postDelayed(
+                    autoExpireCriticalAfter5mRunnable,
+                    FIVE_MINUTES_MILLIS
+                )
+            }
         }
     }
 
@@ -831,6 +866,7 @@ class AlarmService : Service() {
         const val CHANNEL_ID = "tatkshana_alarm_channel_v2"
         private const val THIRTY_SECONDS_MILLIS = 30_000L
         private const val ONE_MINUTE_MILLIS = 60_000L
+        private const val FIVE_MINUTES_MILLIS = 5 * 60_000L
         private const val SEVEN_MINUTES_MILLIS = 7 * 60_000L
 
         @Volatile
