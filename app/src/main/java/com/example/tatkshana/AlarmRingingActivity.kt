@@ -350,7 +350,12 @@ fun AlarmRingingScreen(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            proofBitmap = bitmap
+            proofBitmap = CriticalProofManager.stampBottomDetails(
+                source = bitmap,
+                taskTitle = task.title,
+                priorityLabel = task.priority.label.uppercase(),
+                grade = selectedGrade
+            )
         }
     }
 
@@ -645,11 +650,7 @@ fun AlarmRingingScreen(
 
                         Button(
                             onClick = {
-                                val hasCam = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasCam) {
+                                if (CriticalProofManager.hasCameraPermission(context)) {
                                     cameraLauncher.launch(null)
                                 } else {
                                     permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -677,7 +678,7 @@ fun AlarmRingingScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(210.dp)
+                                    .height(220.dp)
                                     .clip(RoundedCornerShape(16.dp))
                             )
                         }
@@ -691,7 +692,17 @@ fun AlarmRingingScreen(
                         grades.forEach { grade ->
                             FilterChip(
                                 selected = selectedGrade == grade,
-                                onClick = { selectedGrade = grade },
+                                onClick = {
+                                    selectedGrade = grade
+                                    proofBitmap?.let { currentBmp ->
+                                        proofBitmap = CriticalProofManager.stampBottomDetails(
+                                            source = currentBmp,
+                                            taskTitle = task.title,
+                                            priorityLabel = task.priority.label.uppercase(),
+                                            grade = grade
+                                        )
+                                    }
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = Color(0xFF141B29),
                                     labelColor = Color(0xFFCBD5E1),
@@ -718,6 +729,16 @@ fun AlarmRingingScreen(
         Button(
             onClick = {
                 val finalGrade = if (task.priority == PriorityLevel.CRITICAL) selectedGrade else null
+                if (task.priority == PriorityLevel.CRITICAL) {
+                    proofBitmap?.let { bmp ->
+                        CriticalProofManager.saveStampedProof(
+                            context = context,
+                            rawBitmap = bmp,
+                            task = task,
+                            grade = finalGrade
+                        )
+                    }
+                }
                 onCompleteAndStop(todos.toList(), finalGrade)
             },
             enabled = canDismiss,

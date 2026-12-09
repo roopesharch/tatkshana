@@ -192,6 +192,15 @@ fun ReminderFormScreen(
     var notes by remember { mutableStateOf(existingTask?.notes ?: "") }
     var selectedPriority by remember { mutableStateOf(existingTask?.priority ?: PriorityLevel.NORMAL) }
     var priorityDropdownExpanded by remember { mutableStateOf(false) }
+    val requestPriorityChange = rememberCriticalPriorityGate(
+        currentPriority = selectedPriority,
+        onPriorityAccepted = { accepted ->
+            selectedPriority = accepted
+        },
+        onCameraDeniedMessage = { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    )
 
     var selectedSchedule by remember { mutableStateOf(existingTask?.scheduleType ?: ScheduleType.ONE_TIME) }
     var scheduleDropdownExpanded by remember { mutableStateOf(false) }
@@ -785,8 +794,8 @@ fun ReminderFormScreen(
                                         }
                                     },
                                     onClick = {
-                                        selectedPriority = level
                                         priorityDropdownExpanded = false
+                                        requestPriorityChange(level)
                                     }
                                 )
                             }

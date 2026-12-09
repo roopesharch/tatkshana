@@ -87,6 +87,18 @@ fun TatkshanaApp() {
         }
     }
 
+    val savedProofs = remember {
+        mutableStateListOf<CriticalProofRecord>().apply {
+            addAll(CriticalProofManager.loadProofs(context))
+        }
+    }
+    var showProofsGallery by remember { mutableStateOf(false) }
+
+    fun refreshProofs() {
+        savedProofs.clear()
+        savedProofs.addAll(CriticalProofManager.loadProofs(context))
+    }
+
     fun refreshOverlayState() {
         permissions.refresh()
         hasOverlayPermission = Settings.canDrawOverlays(context)
@@ -96,6 +108,7 @@ fun TatkshanaApp() {
         val fresh = TaskStorage.loadTasks(context)
         tasks.clear()
         tasks.addAll(fresh)
+        refreshProofs()
     }
 
     fun openRingingScreen(taskId: String) {
@@ -198,6 +211,13 @@ fun TatkshanaApp() {
         ),
         label = "ringing_banner_alpha"
     )
+
+    if (showProofsGallery) {
+        PastCriticalProofsSheet(
+            proofs = savedProofs.toList(),
+            onDismiss = { showProofsGallery = false }
+        )
+    }
 
     if (isCalendarOpen) {
         AlarmCalendarScreen(
@@ -313,6 +333,15 @@ fun TatkshanaApp() {
                             text = "📅 Calendar",
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 14.dp)
+                        )
+                    }
+
+                    if (savedProofs.isNotEmpty()) {
+                        PastProofBottomBarButton(
+                            onClick = {
+                                refreshProofs()
+                                showProofsGallery = true
+                            }
                         )
                     }
 
