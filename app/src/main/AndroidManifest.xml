@@ -48,7 +48,7 @@
             android:name=".AlarmRingingActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:showWhenLocked="true"
+            android:showOnLockScreen="true"
             android:turnScreenOn="true"
             android:theme="@style/Theme.Tatkshana" />
 

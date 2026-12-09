@@ -78,6 +78,7 @@ class AlarmRingingActivity : ComponentActivity() {
 
     private var isScreenOffReceiverRegistered = false
     private var activeTaskId: String? = null
+    private var isHandledAction: Boolean = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,12 +94,13 @@ class AlarmRingingActivity : ComponentActivity() {
         enableShowWhenLockedAndTurnScreenOn()
 
         val taskId = intent.getStringExtra("TASK_ID")
+            ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
         activeTaskId = taskId
         val focusSnooze = intent.getBooleanExtra("FOCUS_SNOOZE", false)
         val task = taskId?.let { TaskStorage.getTaskById(this, it) }
 
         if (task == null) {
-            stopAlarmService()
+            stopAlarmService(taskId)
             closeSelfCompletely()
             return
         }
@@ -116,14 +118,18 @@ class AlarmRingingActivity : ComponentActivity() {
                         task = task,
                         focusSnooze = focusSnooze,
                         onSnooze = { minutes ->
+                            if (isHandledAction) return@AlarmRingingScreen
+                            isHandledAction = true
                             AlarmLifecycleController.setRingingUiVisible(this, false, task.id)
-                            stopAlarmService()
-                            closeSelfCompletely()
+                            stopAlarmService(task.id)
                             AlarmScheduler.snoozeTask(this, task, minutes)
+                            closeSelfCompletely()
                         },
                         onCompleteAndStop = { updatedTodos, grade ->
+                            if (isHandledAction) return@AlarmRingingScreen
+                            isHandledAction = true
                             AlarmLifecycleController.setRingingUiVisible(this, false, task.id)
-                            stopAlarmService()
+                            stopAlarmService(task.id)
                             val nextTime = if (task.scheduleType == ScheduleType.ONE_TIME) {
                                 null
                             } else {
@@ -145,6 +151,10 @@ class AlarmRingingActivity : ComponentActivity() {
                             if (nextTime != null) {
                                 AlarmScheduler.scheduleTask(this, updatedTask, nextTime)
                             }
+                            sendBroadcast(
+                                Intent(AlarmLifecycleController.ACTION_TASKS_UPDATED)
+                                    .setPackage(packageName)
+                            )
                             closeSelfCompletely()
                         }
                     )
@@ -153,8 +163,22 @@ class AlarmRingingActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        enableShowWhenLockedAndTurnScreenOn()
+        val newTaskId = intent.getStringExtra("TASK_ID")
+            ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
+        if (!newTaskId.isNullOrBlank()) {
+            activeTaskId = newTaskId
+            isHandledAction = false
+        }
+        AlarmLifecycleController.setRingingUiVisible(this, true, activeTaskId)
+    }
+
     override fun onResume() {
         super.onResume()
+        enableShowWhenLockedAndTurnScreenOn()
         AlarmLifecycleController.setRingingUiVisible(this, true, activeTaskId)
     }
 
@@ -227,19 +251,15 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 
     private fun muteAlarmSoundKeepVibration() {
-        val muteIntent = Intent(this, AlarmService::class.java).apply {
-            action = "MUTE_SOUND_KEEP_VIBRATION"
-            activeTaskId?.let { putExtra("TASK_ID", it) }
-        }
-        try {
-            startService(muteIntent)
-        } catch (_: Exception) {
-        }
+        AlarmLifecycleController.muteSoundKeepVibration(this, activeTaskId)
     }
 
-    private fun stopAlarmService() {
+    private fun stopAlarmService(taskId: String? = activeTaskId) {
         val stopIntent = Intent(this, AlarmService::class.java).apply {
-            action = "STOP_ALARM"
+            action = "STOP_ALARM_ONLY"
+            if (!taskId.isNullOrBlank()) {
+                putExtra("TASK_ID", taskId)
+            }
         }
         try {
             startService(stopIntent)

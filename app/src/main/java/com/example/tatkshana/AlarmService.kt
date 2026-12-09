@@ -7,6 +7,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -19,6 +25,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 
 class AlarmService : Service() {
@@ -29,6 +41,9 @@ class AlarmService : Service() {
     private var activeTaskId: String? = null
     private var soundSilencedManually: Boolean = false
     private var isRingingUiVisible: Boolean = false
+
+    private var windowManager: WindowManager? = null
+    private var topOverlayView: View? = null
 
     private val timeoutHandler = Handler(Looper.getMainLooper())
 
@@ -41,11 +56,16 @@ class AlarmService : Service() {
     private val autoExpireNormalMediumAfter1mRunnable = Runnable {
         if (isNormalOrMedium(activePriority)) {
             val taskId = activeTaskId
+            removeTopOverlayBanner()
             stopAlarmPlayback()
             if (!taskId.isNullOrBlank()) {
-                AlarmLifecycleController.completeFromPopupSilence(this, taskId)
+                try {
+                    AlarmLifecycleController.completeFromPopupSilence(this, taskId)
+                } catch (_: Exception) {
+                }
             }
             AlarmRingingActivity.closeRingingScreen()
+            clearRingingState()
             stopSelf()
         }
     }
@@ -56,22 +76,233 @@ class AlarmService : Service() {
         }
     }
 
+    private fun clearRingingState() {
+        isRinging = false
+        currentRingingTaskId = null
+        activeTaskId = null
+    }
+
+    private fun removeTopOverlayBanner() {
+        val viewToRemove = topOverlayView
+        topOverlayView = null
+        if (viewToRemove == null) return
+
+        val runRemoval = {
+            try {
+                windowManager?.removeViewImmediate(viewToRemove)
+            } catch (_: Exception) {
+                try {
+                    windowManager?.removeView(viewToRemove)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runRemoval()
+        } else {
+            timeoutHandler.post { runRemoval() }
+        }
+    }
+
+    private fun showTopOverlayBanner(task: ReminderTask) {
+        if (!Settings.canDrawOverlays(this) || isRingingUiVisible) return
+
+        timeoutHandler.post {
+            if (isRingingUiVisible || !Settings.canDrawOverlays(this)) {
+                removeTopOverlayBanner()
+                return@post
+            }
+
+            removeTopOverlayBanner()
+
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            windowManager = wm
+
+            val density = resources.displayMetrics.density
+            fun dp(value: Int): Int = (value * density).toInt()
+
+            try {
+                val cardBackground = GradientDrawable().apply {
+                    setColor(Color.parseColor("#141C2B"))
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(2), Color.parseColor("#38BDF8"))
+                }
+
+                val root = LinearLayout(this@AlarmService).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = cardBackground
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    elevation = dp(14).toFloat()
+                }
+
+                val badgeText = TextView(this@AlarmService).apply {
+                    text = "TATKSHANA ALARM • ${task.priority.label.uppercase()}"
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    textSize = 11f
+                    setTypeface(typeface, Typeface.BOLD)
+                }
+
+                val titleText = TextView(this@AlarmService).apply {
+                    text = task.title
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    textSize = 16f
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, dp(8))
+                }
+
+                val buttonRow = LinearLayout(this@AlarmService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                }
+
+                val stopBtn = Button(this@AlarmService).apply {
+                    text = if (isNormalOrMedium(task.priority)) "Turn Off" else "Open & Stop"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#052E16"))
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#22C55E"))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setOnClickListener {
+                        removeTopOverlayBanner()
+                        try {
+                            if (isNormalOrMedium(task.priority)) {
+                                stopAlarmPlayback()
+                                AlarmLifecycleController.onAlarmDismissed(this@AlarmService, task.id)
+                                AlarmRingingActivity.closeRingingScreen()
+                                clearRingingState()
+                                stopSelf()
+                            } else {
+                                isRingingUiVisible = true
+                                AlarmLifecycleController.launchRingingPopup(this@AlarmService, task.id)
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                val snoozeBtn = Button(this@AlarmService).apply {
+                    text = "Snooze ${task.snoozeMinutes}m"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#283548"))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setOnClickListener {
+                        removeTopOverlayBanner()
+                        try {
+                            stopAlarmPlayback()
+                            AlarmScheduler.snoozeTask(this@AlarmService, task, task.snoozeMinutes)
+                            AlarmRingingActivity.closeRingingScreen()
+                            clearRingingState()
+                            stopSelf()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                val expandBtn = Button(this@AlarmService).apply {
+                    text = "Full Screen"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#06131C"))
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setOnClickListener {
+                        removeTopOverlayBanner()
+                        try {
+                            isRingingUiVisible = true
+                            AlarmLifecycleController.launchRingingPopup(this@AlarmService, task.id)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                val spacer1 = View(this@AlarmService).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(6), 1)
+                }
+                val spacer2 = View(this@AlarmService).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(6), 1)
+                }
+
+                buttonRow.addView(stopBtn)
+                buttonRow.addView(spacer1)
+                buttonRow.addView(snoozeBtn)
+                buttonRow.addView(spacer2)
+                buttonRow.addView(expandBtn)
+
+                root.addView(badgeText)
+                root.addView(titleText)
+                root.addView(buttonRow)
+
+                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val layoutParams = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    x = 0
+                    y = dp(32)
+                }
+
+                wm.addView(root, layoutParams)
+                topOverlayView = root
+            } catch (_: Exception) {
+                topOverlayView = null
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            "STOP_ALARM" -> {
+            "STOP_ALARM_ONLY" -> {
+                removeTopOverlayBanner()
                 stopAlarmPlayback()
+                clearRingingState()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            "STOP_ALARM" -> {
+                val taskId = intent.getStringExtra("TASK_ID")
+                    ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
+                    ?: activeTaskId
+                removeTopOverlayBanner()
+                stopAlarmPlayback()
+                if (!taskId.isNullOrBlank()) {
+                    try {
+                        AlarmLifecycleController.onAlarmDismissed(this, taskId)
+                    } catch (_: Exception) {
+                    }
+                }
                 AlarmRingingActivity.closeRingingScreen()
+                clearRingingState()
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             "HIDE_POPUP_FOR_RINGING_UI" -> {
                 isRingingUiVisible = true
+                removeTopOverlayBanner()
                 return START_STICKY
             }
 
             "SHOW_POPUP_IF_NEEDED" -> {
                 isRingingUiVisible = false
+                activeTaskId?.let { id ->
+                    TaskStorage.getTaskById(this, id)?.let { showTopOverlayBanner(it) }
+                }
                 return START_STICKY
             }
 
@@ -80,12 +311,18 @@ class AlarmService : Service() {
                 val task = taskId?.let { TaskStorage.getTaskById(this, it) }
                 val priority = task?.priority ?: activePriority
 
+                removeTopOverlayBanner()
+
                 if (isNormalOrMedium(priority)) {
                     stopAlarmPlayback()
                     if (!taskId.isNullOrBlank()) {
-                        AlarmLifecycleController.completeFromPopupSilence(this, taskId)
+                        try {
+                            AlarmLifecycleController.completeFromPopupSilence(this, taskId)
+                        } catch (_: Exception) {
+                        }
                     }
                     AlarmRingingActivity.closeRingingScreen()
+                    clearRingingState()
                     try {
                         val mainIntent = Intent(this, MainActivity::class.java).apply {
                             addFlags(
@@ -105,19 +342,7 @@ class AlarmService : Service() {
                     ensureVibrationRunning()
                     scheduleHighCritical7mVibrationCap()
                     if (!taskId.isNullOrBlank()) {
-                        val ringIntent = Intent(this, AlarmRingingActivity::class.java).apply {
-                            putExtra("TASK_ID", taskId)
-                            addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                            )
-                        }
-                        try {
-                            startActivity(ringIntent)
-                        } catch (_: Exception) {
-                        }
+                        AlarmLifecycleController.launchRingingPopup(this, taskId)
                     }
                     return START_STICKY
                 }
@@ -145,6 +370,11 @@ class AlarmService : Service() {
 
         val task = TaskStorage.getTaskById(this, taskId)
             ?: return START_NOT_STICKY
+
+        isRinging = true
+        currentRingingTaskId = taskId
+        activeTaskId = taskId
+        activePriority = task.priority
 
         createNotificationChannel()
 
@@ -205,7 +435,7 @@ class AlarmService : Service() {
         )
 
         val silenceActionLabel = if (isNormalOrMedium(task.priority)) {
-            "Silence (Turn Off)"
+            "Turn Off"
         } else {
             "Silence & Open"
         }
@@ -213,7 +443,7 @@ class AlarmService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Tatkshana • ${task.priority.label}")
-            .setContentText("${task.title} — Tap to open alarm")
+            .setContentText("${task.title} — Tap to open alarm & stop")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -233,15 +463,20 @@ class AlarmService : Service() {
             )
             .build()
 
-        startForeground(1001, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                1001,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(1001, notification)
+        }
 
         startAlarmPlayback(task)
 
         if (!isRingingUiVisible && Settings.canDrawOverlays(this)) {
-            try {
-                startActivity(fullScreenIntent)
-            } catch (_: Exception) {
-            }
+            showTopOverlayBanner(task)
         }
 
         return START_STICKY
@@ -428,6 +663,8 @@ class AlarmService : Service() {
 
     override fun onDestroy() {
         isRingingUiVisible = false
+        removeTopOverlayBanner()
+        clearRingingState()
         stopAlarmPlayback()
         super.onDestroy()
     }
@@ -439,5 +676,13 @@ class AlarmService : Service() {
         private const val THIRTY_SECONDS_MILLIS = 30_000L
         private const val ONE_MINUTE_MILLIS = 60_000L
         private const val SEVEN_MINUTES_MILLIS = 7 * 60_000L
+
+        @Volatile
+        var isRinging: Boolean = false
+            private set
+
+        @Volatile
+        var currentRingingTaskId: String? = null
+            private set
     }
 }
