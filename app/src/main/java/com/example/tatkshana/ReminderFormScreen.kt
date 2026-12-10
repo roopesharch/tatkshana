@@ -10,7 +10,6 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -171,6 +172,21 @@ private fun formatHourLabel(hour24: Int): String {
         set(Calendar.MINUTE, 0)
     }
     return SimpleDateFormat("hh:00 a", Locale.getDefault()).format(cal.time)
+}
+
+private fun sanitizeHourlyIntervalInput(raw: String): String {
+    val digitsOnly = raw.filter { it.isDigit() }
+    if (digitsOnly.isEmpty()) return ""
+    val parsed = digitsOnly.toIntOrNull() ?: return "1"
+    return when {
+        parsed < 1 -> "1"
+        parsed > 12 -> "12"
+        else -> parsed.toString()
+    }
+}
+
+private fun sanitizePositiveIntInput(raw: String, maxDigits: Int = 4): String {
+    return raw.filter { it.isDigit() }.take(maxDigits)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -303,7 +319,11 @@ fun ReminderFormScreen(
         )
     }
 
-    var intervalHours by remember { mutableStateOf((existingTask?.intervalHours ?: 1).toString()) }
+    var intervalHours by remember {
+        mutableStateOf(
+            sanitizeHourlyIntervalInput((existingTask?.intervalHours ?: 1).toString()).ifEmpty { "1" }
+        )
+    }
     var fromHour by remember { mutableIntStateOf((existingTask?.activeStartHour ?: 8).coerceIn(0, 23)) }
     var toHour by remember { mutableIntStateOf((existingTask?.activeEndHour ?: 22).coerceIn(0, 23)) }
     var pickingRollingFromTime by remember { mutableStateOf<Boolean?>(null) }
@@ -316,7 +336,7 @@ fun ReminderFormScreen(
             initialMinute = 0,
             onDismiss = { pickingRollingFromTime = null },
             onConfirm = { h, _ ->
-                if (isFrom) fromHour = h else toHour = h
+                if (isFrom) fromHour = h.coerceIn(0, 23) else toHour = h.coerceIn(0, 23)
                 pickingRollingFromTime = null
             }
         )
@@ -435,7 +455,11 @@ fun ReminderFormScreen(
 
     val snoozePresets = listOf("5m" to 5, "15m" to 15, "1h" to 60, "1d" to 1440)
     var selectedSnoozeMins by remember { mutableIntStateOf(existingTask?.snoozeMinutes ?: 5) }
-    var customSnoozeText by remember { mutableStateOf((existingTask?.snoozeMinutes ?: 5).toString()) }
+    var customSnoozeText by remember {
+        mutableStateOf(
+            sanitizePositiveIntInput((existingTask?.snoozeMinutes ?: 5).toString()).ifEmpty { "5" }
+        )
+    }
 
     var newTodoText by remember { mutableStateOf("") }
     val todoList = remember {
@@ -443,12 +467,6 @@ fun ReminderFormScreen(
             addAll(existingTask?.todos ?: emptyList())
         }
     }
-
-    val inactiveOtherTasks = remember(allTasks, existingTask) {
-        allTasks.filter { !it.isEnabled && it.id != existingTask?.id }
-    }
-    var expandedInactiveInEditIds by remember { mutableStateOf(setOf<String>()) }
-    val inactiveTimeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
 
     fun submitForm() {
         stopPreviewSound()
@@ -458,7 +476,8 @@ fun ReminderFormScreen(
             return
         }
 
-        val stepHours = intervalHours.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val stepHours = intervalHours.toIntOrNull()?.coerceIn(1, 12) ?: 1
+        intervalHours = stepHours.toString()
         val safeFromHour = fromHour.coerceIn(0, 23)
         val safeToHour = toHour.coerceIn(0, 23)
 
@@ -757,6 +776,7 @@ fun ReminderFormScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = priorityAccentColor(selectedPriority),
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -887,7 +907,13 @@ fun ReminderFormScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Time: $formattedPickedTime", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Time: $formattedPickedTime",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                softWrap = false,
+                                maxLines = 1
+                            )
                         }
 
                         OutlinedButton(
@@ -907,7 +933,13 @@ fun ReminderFormScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Date: $formattedPickedDate", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Date: $formattedPickedDate",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                softWrap = false,
+                                maxLines = 1
+                            )
                         }
                     }
                 } else if (selectedSchedule == ScheduleType.RECURRING_DAYS) {
@@ -925,12 +957,16 @@ fun ReminderFormScreen(
                                 text = "Alarm Time: $formattedPickedTime",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFF8FAFC)
+                                color = Color(0xFFF8FAFC),
+                                softWrap = false,
+                                maxLines = 1
                             )
                             Text(
                                 text = "Tap to change",
                                 fontSize = 11.sp,
-                                color = Color(0xFF38BDF8)
+                                color = Color(0xFF38BDF8),
+                                softWrap = false,
+                                maxLines = 1
                             )
                         }
                     }
@@ -940,47 +976,57 @@ fun ReminderFormScreen(
                     ScheduleType.ONE_TIME -> Unit
 
                     ScheduleType.HOURLY_RANGE -> {
-                        val stepVal = intervalHours.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                        val stepVal = intervalHours.toIntOrNull()?.coerceIn(1, 12) ?: 1
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = intervalHours,
-                                onValueChange = { intervalHours = it },
-                                label = { Text("Every N Hrs", fontSize = 11.sp) },
+                                onValueChange = { input ->
+                                    intervalHours = sanitizeHourlyIntervalInput(input)
+                                },
+                                label = { Text("Repeat Every N Hours (1–12)", fontSize = 11.sp) },
+                                placeholder = { Text("1 to 12", fontSize = 11.sp) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
-                                modifier = Modifier.weight(0.9f)
+                                modifier = Modifier.fillMaxWidth()
                             )
 
-                            OutlinedButton(
-                                onClick = { pickingRollingFromTime = true },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "From: ${formatHourLabel(fromHour)}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                                OutlinedButton(
+                                    onClick = { pickingRollingFromTime = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "From: ${formatHourLabel(fromHour)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF38BDF8),
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
 
-                            OutlinedButton(
-                                onClick = { pickingRollingFromTime = false },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "To: ${formatHourLabel(toHour)}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                OutlinedButton(
+                                    onClick = { pickingRollingFromTime = false },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "To: ${formatHourLabel(toHour)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF38BDF8),
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
 
@@ -1068,7 +1114,9 @@ fun ReminderFormScreen(
                                         text = "Pick Date: $formattedPickedDate",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8)
+                                        color = Color(0xFF38BDF8),
+                                        softWrap = false,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -1082,7 +1130,7 @@ fun ReminderFormScreen(
                                             onClick = {
                                                 if (isSelected) selectedDays.remove(day) else selectedDays.add(day)
                                             },
-                                            label = { Text(day, fontSize = 11.sp) }
+                                            label = { Text(day, fontSize = 11.sp, softWrap = false) }
                                         )
                                     }
                                 }
@@ -1124,7 +1172,13 @@ fun ReminderFormScreen(
                                             },
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
-                                            Text(formattedPickedDate, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = formattedPickedDate,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                softWrap = false,
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
@@ -1152,6 +1206,7 @@ fun ReminderFormScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFF38BDF8),
                                                     maxLines = 1,
+                                                    softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text("▼", color = Color(0xFF38BDF8), fontSize = 11.sp)
@@ -1197,7 +1252,9 @@ fun ReminderFormScreen(
                                                     text = "Year: $selectedYearValue",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFBBF24)
+                                                    color = Color(0xFFFBBF24),
+                                                    softWrap = false,
+                                                    maxLines = 1
                                                 )
                                                 Text("▼", color = Color(0xFFFBBF24), fontSize = 11.sp)
                                             }
@@ -1245,7 +1302,9 @@ fun ReminderFormScreen(
                                                 text = "Full Year: $selectedYearValue",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFFBBF24)
+                                                color = Color(0xFFFBBF24),
+                                                softWrap = false,
+                                                maxLines = 1
                                             )
                                             Text("▼", color = Color(0xFFFBBF24), fontSize = 11.sp)
                                         }
@@ -1320,7 +1379,7 @@ fun ReminderFormScreen(
                                     recurringPatternMode = RecurringPatternMode.WEEKDAY_PRESETS
                                     applyDayPreset(weekdays)
                                 },
-                                label = { Text("Weekdays", fontSize = 11.sp) }
+                                label = { Text("Weekdays", fontSize = 11.sp, softWrap = false) }
                             )
                             FilterChip(
                                 selected = isWeekends,
@@ -1328,7 +1387,7 @@ fun ReminderFormScreen(
                                     recurringPatternMode = RecurringPatternMode.WEEKDAY_PRESETS
                                     applyDayPreset(weekends)
                                 },
-                                label = { Text("Weekends", fontSize = 11.sp) }
+                                label = { Text("Weekends", fontSize = 11.sp, softWrap = false) }
                             )
                             FilterChip(
                                 selected = isAllDays,
@@ -1336,7 +1395,7 @@ fun ReminderFormScreen(
                                     recurringPatternMode = RecurringPatternMode.WEEKDAY_PRESETS
                                     applyDayPreset(allDays)
                                 },
-                                label = { Text("Every Day", fontSize = 11.sp) }
+                                label = { Text("Every Day", fontSize = 11.sp, softWrap = false) }
                             )
                         }
 
@@ -1348,7 +1407,7 @@ fun ReminderFormScreen(
                                     onClick = {
                                         if (isSelected) selectedDays.remove(day) else selectedDays.add(day)
                                     },
-                                    label = { Text(day, fontSize = 11.sp) }
+                                    label = { Text(day, fontSize = 11.sp, softWrap = false) }
                                 )
                             }
                         }
@@ -1513,7 +1572,8 @@ fun ReminderFormScreen(
                                                         text = "Year: $selectedYearValue ▼",
                                                         color = Color(0xFFFBBF24),
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 11.sp
+                                                        fontSize = 11.sp,
+                                                        softWrap = false
                                                     )
                                                 }
                                                 DropdownMenu(
@@ -1550,7 +1610,8 @@ fun ReminderFormScreen(
                                                     label = {
                                                         Text(
                                                             text = if (countForMonth > 0) "${monthsShort[mIdx]} ($countForMonth)" else monthsShort[mIdx],
-                                                            fontSize = 11.sp
+                                                            fontSize = 11.sp,
+                                                            softWrap = false
                                                         )
                                                     }
                                                 )
@@ -1628,6 +1689,7 @@ fun ReminderFormScreen(
                                                     color = Color(0xFF38BDF8),
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
+                                                    softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
@@ -1645,7 +1707,8 @@ fun ReminderFormScreen(
                                                     text = "Clear Year",
                                                     fontSize = 10.sp,
                                                     color = Color(0xFFF87171),
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -1681,6 +1744,7 @@ fun ReminderFormScreen(
                             Text(
                                 text = if (isPreviewPlaying) "♪ $audioFileName (Playing)" else audioFileName,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp,
                                 color = if (isPreviewPlaying) Color(0xFF34D399) else Color(0xFFF8FAFC),
@@ -1779,13 +1843,16 @@ fun ReminderFormScreen(
                                 selectedSnoozeMins = mins
                                 customSnoozeText = mins.toString()
                             },
-                            label = { Text(label, fontSize = 11.sp) }
+                            label = { Text(label, fontSize = 11.sp, softWrap = false) }
                         )
                     }
                     OutlinedTextField(
                         value = customSnoozeText,
-                        onValueChange = { customSnoozeText = it },
+                        onValueChange = { input ->
+                            customSnoozeText = sanitizePositiveIntInput(input)
+                        },
                         label = { Text("Mins", fontSize = 10.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -1837,75 +1904,6 @@ fun ReminderFormScreen(
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
-
-            if (inactiveOtherTasks.isNotEmpty()) {
-                Text(
-                    text = "Inactive Alarms (Tap to expand)",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8),
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-                inactiveOtherTasks.forEach { inactive ->
-                    val isExpanded = expandedInactiveInEditIds.contains(inactive.id)
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141B29)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize()
-                            .border(1.dp, Color(0xFF263248), RoundedCornerShape(12.dp))
-                            .clickable {
-                                expandedInactiveInEditIds = if (isExpanded) {
-                                    expandedInactiveInEditIds - inactive.id
-                                } else {
-                                    expandedInactiveInEditIds + inactive.id
-                                }
-                            }
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "${inactive.priority.label} • ${inactive.title}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFCBD5E1),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = inactiveTimeFormatter.format(Date(inactive.triggerTimeMillis)),
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF38BDF8),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (isExpanded) {
-                                Text(
-                                    text = "Snooze: ${inactive.snoozeMinutes}m • Ringtone: ${inactive.audioFileName}",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8),
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                                if (inactive.notes.isNotBlank()) {
-                                    Text(
-                                        text = inactive.notes,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFFE2E8F0),
-                                        modifier = Modifier.padding(top = 3.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             Button(
