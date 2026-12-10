@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -56,8 +59,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +79,47 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+@Composable
+private fun BlueGearIcon(
+    tint: Color = Color(0xFF38BDF8),
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = size.minDimension * 0.11f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val outerRadius = size.minDimension * 0.30f
+        val innerRadius = size.minDimension * 0.12f
+        val toothWidth = size.minDimension * 0.13f
+        val toothHeight = size.minDimension * 0.14f
+        val toothTop = center.y - outerRadius - toothHeight * 0.65f
+
+        for (i in 0 until 8) {
+            rotate(degrees = i * 45f, pivot = center) {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(center.x - toothWidth / 2f, toothTop),
+                    size = Size(toothWidth, toothHeight),
+                    cornerRadius = CornerRadius(toothWidth * 0.35f, toothWidth * 0.35f)
+                )
+            }
+        }
+
+        drawCircle(
+            color = tint,
+            radius = outerRadius,
+            center = center,
+            style = Stroke(width = strokePx)
+        )
+
+        drawCircle(
+            color = tint,
+            radius = innerRadius,
+            center = center,
+            style = Stroke(width = strokePx)
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,6 +242,7 @@ fun TatkshanaApp() {
 
     var isFormOpen by remember { mutableStateOf(false) }
     var isCalendarOpen by remember { mutableStateOf(false) }
+    var isSettingsOpen by remember { mutableStateOf(false) }
     var taskBeingEdited by remember { mutableStateOf<ReminderTask?>(null) }
     var initialTriggerMillisForNewTask by remember { mutableStateOf<Long?>(null) }
 
@@ -219,7 +269,11 @@ fun TatkshanaApp() {
         )
     }
 
-    if (isCalendarOpen) {
+    if (isSettingsOpen) {
+        SettingsScreen(
+            onBack = { isSettingsOpen = false }
+        )
+    } else if (isCalendarOpen) {
         AlarmCalendarScreen(
             tasks = tasks.toList(),
             onBack = { isCalendarOpen = false },
@@ -306,6 +360,11 @@ fun TatkshanaApp() {
                                     color = Color(0xFF94A3B8)
                                 )
                             }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { isSettingsOpen = true }) {
+                            BlueGearIcon(tint = Color(0xFF38BDF8))
                         }
                     }
                 )

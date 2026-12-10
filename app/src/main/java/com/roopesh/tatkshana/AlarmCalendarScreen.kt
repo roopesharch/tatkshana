@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +67,53 @@ private data class MonthDaySlot(
     val dayOfMonth: Int?,
     val dayKey: Long?
 )
+
+private enum class CalendarEventFilter(val label: String) {
+    ALL("All"),
+    REMINDERS("Reminders"),
+    MEETINGS_CALLS("Meetings & Calls"),
+    EVENTS("Events")
+}
+
+private sealed interface CalendarDayItem {
+    val id: String
+    val accentColor: Color
+    val title: String
+    val timeText: String
+    val subtitleText: String
+
+    data class ReminderItem(
+        val task: ReminderTask,
+        override val accentColor: Color,
+        override val timeText: String
+    ) : CalendarDayItem {
+        override val id: String = "task_${task.id}"
+        override val title: String = task.title
+        override val subtitleText: String = task.priority.label
+    }
+
+    data class ExternalEventItem(
+        val event: SyncedCalendarEvent,
+        override val timeText: String
+    ) : CalendarDayItem {
+        override val id: String = event.id
+        override val accentColor: Color = when (event.itemKind) {
+            SyncedItemKind.MEETING -> Color(0xFFA78BFA)
+            SyncedItemKind.CALL -> Color(0xFF22D3EE)
+            SyncedItemKind.EVENT -> Color(0xFFC084FC)
+        }
+        override val title: String = event.title
+        override val subtitleText: String = buildString {
+            append(event.itemKind.label)
+            if (event.meetingHint.isNotBlank()) {
+                append(" • ${event.meetingHint}")
+            }
+            if (event.accountName.isNotBlank()) {
+                append(" • ${event.accountName}")
+            }
+        }
+    }
+}
 
 private fun calendarDayKey(year: Int, monthZeroBased: Int, dayOfMonth: Int): Long =
     year.toLong() * 10_000L + (monthZeroBased + 1).toLong() * 100L + dayOfMonth.toLong()
@@ -155,6 +204,51 @@ private fun taskMatchesDayKey(task: ReminderTask, dayKey: Long): Boolean {
     }
 }
 
+private fun eventMatchesDayKey(event: SyncedCalendarEvent, dayKey: Long): Boolean {
+    val targetYear = (dayKey / 10_000L).toInt()
+    val targetMonth = ((dayKey % 10_000L) / 100L).toInt() - 1
+    val targetDay = (dayKey % 100L).toInt()
+
+    val dayStart = Calendar.getInstance().apply {
+        set(Calendar.YEAR, targetYear)
+        set(Calendar.MONTH, targetMonth.coerceIn(0, 11))
+        set(Calendar.DAY_OF_MONTH, targetDay.coerceIn(1, 31))
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val dayEnd = (dayStart.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }
+
+    val startCal = Calendar.getInstance().apply { timeInMillis = event.startMillis }
+    val startDayKey = calendarDayKey(
+        startCal.get(Calendar.YEAR),
+        startCal.get(Calendar.MONTH),
+        startCal.get(Calendar.DAY_OF_MONTH)
+    )
+    if (startDayKey == dayKey) return true
+
+    val effectiveEnd = if (event.endMillis > event.startMillis) event.endMillis - 1L else event.startMillis
+    return event.startMillis <= dayEnd.timeInMillis && effectiveEnd >= dayStart.timeInMillis
+}
+
+private fun eventDisplayTime(event: SyncedCalendarEvent): String {
+    if (event.allDay) return "All Day"
+    val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
+    val startStr = timeFmt.format(Date(event.startMillis))
+    val endStr = if (event.endMillis > event.startMillis) {
+        " – ${timeFmt.format(Date(event.endMillis))}"
+    } else {
+        ""
+    }
+    return "$startStr$endStr"
+}
+
 private fun taskDisplayTimeForDay(task: ReminderTask, dayKey: Long): String {
     val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
     return when (task.scheduleType) {
@@ -199,6 +293,7 @@ fun AlarmCalendarScreen(
     onEditTask: (ReminderTask) -> Unit,
     onCreateForDate: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val todayCal = remember { Calendar.getInstance() }
     val todayYear = todayCal.get(Calendar.YEAR)
     val todayMonth = todayCal.get(Calendar.MONTH)
@@ -207,11 +302,28 @@ fun AlarmCalendarScreen(
 
     var displayYear by remember { mutableIntStateOf(todayYear) }
     var displayMonth by remember { mutableIntStateOf(todayMonth) }
-    var onlyActiveAlarms by remember { mutableStateOf(false) }
+    var eventFilter by remember { mutableStateOf(CalendarEventFilter.ALL) }
     var selectedDayKeyForPopup by remember { mutableStateOf<Long?>(null) }
 
-    val filteredTasks = remember(tasks, onlyActiveAlarms) {
-        if (onlyActiveAlarms) tasks.filter { it.isEnabled } else tasks
+    var syncedEvents by remember {
+        mutableStateOf(
+            GoogleCalendarSync.loadCachedEvents(context).let { cached ->
+                if (cached.isEmpty() && GoogleCalendarSync.loadConfig(context).syncEnabled) {
+                    GoogleCalendarSync.syncEventsNow(context)
+                } else {
+                    cached
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(context) {
+        val cfg = GoogleCalendarSync.loadConfig(context)
+        if (cfg.syncEnabled) {
+            syncedEvents = GoogleCalendarSync.syncEventsNow(context, cfg)
+        } else {
+            syncedEvents = GoogleCalendarSync.loadCachedEvents(context)
+        }
     }
 
     val monthTitle = remember(displayYear, displayMonth) {
@@ -243,22 +355,51 @@ fun AlarmCalendarScreen(
         }
     }
 
-    val tasksByDayKey = remember(filteredTasks, daySlots) {
-        val map = mutableMapOf<Long, List<ReminderTask>>()
+    val itemsByDayKey = remember(tasks, syncedEvents, eventFilter, daySlots) {
+        val map = mutableMapOf<Long, List<CalendarDayItem>>()
         daySlots.forEach { slot ->
             val key = slot.dayKey
             if (key != null) {
-                val matching = filteredTasks.filter { taskMatchesDayKey(it, key) }
-                if (matching.isNotEmpty()) {
-                    map[key] = matching
+                val dayItems = buildList {
+                    if (eventFilter == CalendarEventFilter.ALL || eventFilter == CalendarEventFilter.REMINDERS) {
+                        tasks.filter { taskMatchesDayKey(it, key) }.forEach { task ->
+                            add(
+                                CalendarDayItem.ReminderItem(
+                                    task = task,
+                                    accentColor = priorityDotColor(task.priority),
+                                    timeText = taskDisplayTimeForDay(task, key)
+                                )
+                            )
+                        }
+                    }
+                    syncedEvents.filter { ev ->
+                        val matchesFilter = when (eventFilter) {
+                            CalendarEventFilter.ALL -> true
+                            CalendarEventFilter.REMINDERS -> false
+                            CalendarEventFilter.MEETINGS_CALLS ->
+                                ev.itemKind == SyncedItemKind.MEETING || ev.itemKind == SyncedItemKind.CALL
+                            CalendarEventFilter.EVENTS -> ev.itemKind == SyncedItemKind.EVENT
+                        }
+                        matchesFilter && eventMatchesDayKey(ev, key)
+                    }.forEach { ev ->
+                        add(
+                            CalendarDayItem.ExternalEventItem(
+                                event = ev,
+                                timeText = eventDisplayTime(ev)
+                            )
+                        )
+                    }
+                }
+                if (dayItems.isNotEmpty()) {
+                    map[key] = dayItems
                 }
             }
         }
         map
     }
 
-    val monthAlarmCount = remember(tasksByDayKey) {
-        tasksByDayKey.values.sumOf { it.size }
+    val monthEventCount = remember(itemsByDayKey) {
+        itemsByDayKey.values.sumOf { it.size }
     }
 
     val weekLabels = remember { listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") }
@@ -281,7 +422,7 @@ fun AlarmCalendarScreen(
                                 fontSize = 18.sp
                             )
                             Text(
-                                text = "Tap any day with dots to view or edit",
+                                text = "Tap any day to view reminders, meetings & calls",
                                 fontSize = 11.sp,
                                 color = Color(0xFF94A3B8)
                             )
@@ -367,7 +508,7 @@ fun AlarmCalendarScreen(
                                 color = Color(0xFFF8FAFC)
                             )
                             Text(
-                                text = "$monthAlarmCount alarm event(s) in month",
+                                text = "$monthEventCount item(s) in month",
                                 fontSize = 11.sp,
                                 color = Color(0xFF38BDF8),
                                 fontWeight = FontWeight.SemiBold
@@ -391,28 +532,35 @@ fun AlarmCalendarScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilterChip(
-                            selected = !onlyActiveAlarms,
-                            onClick = { onlyActiveAlarms = false },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF38BDF8).copy(alpha = 0.22f),
-                                selectedLabelColor = Color(0xFF38BDF8)
-                            ),
-                            label = { Text("All Reminders", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                        )
-                        FilterChip(
-                            selected = onlyActiveAlarms,
-                            onClick = { onlyActiveAlarms = true },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF34D399).copy(alpha = 0.22f),
-                                selectedLabelColor = Color(0xFF34D399)
-                            ),
-                            label = { Text("Active Only", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                        )
+                        CalendarEventFilter.entries.forEach { filter ->
+                            val isSelected = eventFilter == filter
+                            val chipAccent = when (filter) {
+                                CalendarEventFilter.MEETINGS_CALLS -> Color(0xFFA78BFA)
+                                CalendarEventFilter.EVENTS -> Color(0xFFC084FC)
+                                else -> Color(0xFF38BDF8)
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { eventFilter = filter },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = chipAccent.copy(alpha = 0.22f),
+                                    selectedLabelColor = chipAccent
+                                ),
+                                label = {
+                                    Text(
+                                        text = filter.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -455,21 +603,21 @@ fun AlarmCalendarScreen(
                         if (dayNum == null || dayKey == null) {
                             Box(modifier = Modifier.aspectRatio(0.88f))
                         } else {
-                            val dayTasks = tasksByDayKey[dayKey].orEmpty()
+                            val dayItems = itemsByDayKey[dayKey].orEmpty()
                             val isToday = dayKey == todayKey
                             val isSelected = dayKey == selectedDayKeyForPopup
-                            val hasAlarms = dayTasks.isNotEmpty()
+                            val hasItems = dayItems.isNotEmpty()
 
                             val borderColor = when {
                                 isSelected -> Color(0xFFFBBF24)
                                 isToday -> Color(0xFF38BDF8)
-                                hasAlarms -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+                                hasItems -> Color(0xFF38BDF8).copy(alpha = 0.45f)
                                 else -> Color(0xFF233046)
                             }
 
                             val bgColor = when {
                                 isToday -> Color(0xFF17293E)
-                                hasAlarms -> Color(0xFF192336)
+                                hasItems -> Color(0xFF192336)
                                 else -> Color(0xFF0F1623)
                             }
 
@@ -493,15 +641,15 @@ fun AlarmCalendarScreen(
                                 Text(
                                     text = dayNum.toString(),
                                     fontSize = 13.sp,
-                                    fontWeight = if (isToday || hasAlarms) FontWeight.ExtraBold else FontWeight.Medium,
+                                    fontWeight = if (isToday || hasItems) FontWeight.ExtraBold else FontWeight.Medium,
                                     color = when {
                                         isToday -> Color(0xFF38BDF8)
-                                        hasAlarms -> Color(0xFFF8FAFC)
+                                        hasItems -> Color(0xFFF8FAFC)
                                         else -> Color(0xFF94A3B8)
                                     }
                                 )
 
-                                if (hasAlarms) {
+                                if (hasItems) {
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -510,25 +658,25 @@ fun AlarmCalendarScreen(
                                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            dayTasks.take(3).forEach { task ->
+                                            dayItems.take(3).forEach { dayItem ->
                                                 Box(
                                                     modifier = Modifier
                                                         .size(6.dp)
                                                         .clip(CircleShape)
-                                                        .background(priorityDotColor(task.priority))
+                                                        .background(dayItem.accentColor)
                                                 )
                                             }
                                         }
-                                        if (dayTasks.size > 3) {
+                                        if (dayItems.size > 3) {
                                             Text(
-                                                text = "+${dayTasks.size - 3}",
+                                                text = "+${dayItems.size - 3}",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color(0xFFFBBF24)
                                             )
                                         } else {
                                             Text(
-                                                text = "${dayTasks.size}",
+                                                text = "${dayItems.size}",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFFCBD5E1)
@@ -555,13 +703,14 @@ fun AlarmCalendarScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LegendDot(color = Color(0xFF34D399), label = "Normal")
-                    LegendDot(color = Color(0xFF38BDF8), label = "Medium")
+                    LegendDot(color = Color(0xFF38BDF8), label = "Med")
                     LegendDot(color = Color(0xFFFBBF24), label = "High")
-                    LegendDot(color = Color(0xFFF87171), label = "Critical")
+                    LegendDot(color = Color(0xFFF87171), label = "Crit")
+                    LegendDot(color = Color(0xFFA78BFA), label = "Mtg/Ev")
                 }
             }
         }
@@ -569,7 +718,7 @@ fun AlarmCalendarScreen(
 
     val popupKey = selectedDayKeyForPopup
     if (popupKey != null) {
-        val dayReminders = tasksByDayKey[popupKey].orEmpty()
+        val dayEntries = itemsByDayKey[popupKey].orEmpty()
         Dialog(onDismissRequest = { selectedDayKeyForPopup = null }) {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -595,10 +744,10 @@ fun AlarmCalendarScreen(
                                 color = Color(0xFFF8FAFC)
                             )
                             Text(
-                                text = if (dayReminders.isEmpty()) {
-                                    "No reminders or alarms on this date"
+                                text = if (dayEntries.isEmpty()) {
+                                    "No reminders, meetings, calls or events on this date"
                                 } else {
-                                    "${dayReminders.size} reminder(s)/alarm(s) scheduled"
+                                    "${dayEntries.size} item(s) scheduled"
                                 },
                                 fontSize = 12.sp,
                                 color = Color(0xFF94A3B8)
@@ -610,7 +759,7 @@ fun AlarmCalendarScreen(
                             shape = CircleShape
                         ) {
                             Text(
-                                text = dayReminders.size.toString(),
+                                text = dayEntries.size.toString(),
                                 color = Color(0xFF38BDF8),
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 13.sp,
@@ -619,7 +768,7 @@ fun AlarmCalendarScreen(
                         }
                     }
 
-                    if (dayReminders.isEmpty()) {
+                    if (dayEntries.isEmpty()) {
                         Card(
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1623)),
@@ -653,110 +802,201 @@ fun AlarmCalendarScreen(
                                 .fillMaxWidth()
                                 .heightIn(max = 320.dp)
                         ) {
-                            items(dayReminders, key = { it.id }) { item ->
-                                val accent = priorityDotColor(item.priority)
-                                Card(
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2234)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth()
+                            items(dayEntries, key = { it.id }) { entry ->
+                                when (entry) {
+                                    is CalendarDayItem.ReminderItem -> {
+                                        val item = entry.task
+                                        val accent = entry.accentColor
+                                        Card(
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2234)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.weight(1f)
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(accent)
-                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(accent)
+                                                        )
+                                                        Text(
+                                                            text = item.title,
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFF8FAFC),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+
+                                                    Surface(
+                                                        color = if (item.isEnabled) {
+                                                            Color(0xFF34D399).copy(alpha = 0.16f)
+                                                        } else {
+                                                            Color(0xFF64748B).copy(alpha = 0.2f)
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (item.isEnabled) "Active" else "Off",
+                                                            color = if (item.isEnabled) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
+
                                                 Text(
-                                                    text = item.title,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFF8FAFC),
-                                                    maxLines = 1,
+                                                    text = "${entry.timeText}  •  ${item.priority.label}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accent
+                                                )
+
+                                                if (item.notes.isNotBlank()) {
+                                                    Text(
+                                                        text = item.notes,
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFFCBD5E1),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+
+                                                if (item.todos.isNotEmpty()) {
+                                                    val doneCount = item.todos.count { it.isDone }
+                                                    Text(
+                                                        text = "Checklist: $doneCount/${item.todos.size} done",
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFF94A3B8)
+                                                    )
+                                                }
+
+                                                Row(
+                                                    horizontalArrangement = Arrangement.End,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Button(
+                                                        onClick = {
+                                                            selectedDayKeyForPopup = null
+                                                            onEditTask(item)
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = Color(0xFF38BDF8),
+                                                            contentColor = Color(0xFF06131C)
+                                                        ),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Edit Reminder",
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    is CalendarDayItem.ExternalEventItem -> {
+                                        val ev = entry.event
+                                        val accent = entry.accentColor
+                                        Card(
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2234)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(accent)
+                                                        )
+                                                        Text(
+                                                            text = ev.title,
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFF8FAFC),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+
+                                                    Surface(
+                                                        color = accent.copy(alpha = 0.18f),
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (ev.meetingHint.isNotBlank()) ev.meetingHint else ev.itemKind.label,
+                                                            color = accent,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Text(
+                                                    text = "${entry.timeText}  •  ${entry.subtitleText}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accent,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
 
-                                            Surface(
-                                                color = if (item.isEnabled) {
-                                                    Color(0xFF34D399).copy(alpha = 0.16f)
-                                                } else {
-                                                    Color(0xFF64748B).copy(alpha = 0.2f)
-                                                },
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (item.isEnabled) "Active" else "Off",
-                                                    color = if (item.isEnabled) Color(0xFF34D399) else Color(0xFF94A3B8),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
+                                                if (ev.location.isNotBlank()) {
+                                                    Text(
+                                                        text = "Location / Link: ${ev.location}",
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFFCBD5E1),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
 
-                                        Text(
-                                            text = "${taskDisplayTimeForDay(item, popupKey)}  •  ${item.priority.label}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accent
-                                        )
-
-                                        if (item.notes.isNotBlank()) {
-                                            Text(
-                                                text = item.notes,
-                                                fontSize = 12.sp,
-                                                color = Color(0xFFCBD5E1),
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        if (item.todos.isNotEmpty()) {
-                                            val doneCount = item.todos.count { it.isDone }
-                                            Text(
-                                                text = "Checklist: $doneCount/${item.todos.size} done",
-                                                fontSize = 11.sp,
-                                                color = Color(0xFF94A3B8)
-                                            )
-                                        }
-
-                                        Row(
-                                            horizontalArrangement = Arrangement.End,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    selectedDayKeyForPopup = null
-                                                    onEditTask(item)
-                                                },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color(0xFF38BDF8),
-                                                    contentColor = Color(0xFF06131C)
-                                                ),
-                                                shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Edit Reminder",
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 11.sp
-                                                )
+                                                if (ev.description.isNotBlank()) {
+                                                    Text(
+                                                        text = ev.description,
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFF94A3B8),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
