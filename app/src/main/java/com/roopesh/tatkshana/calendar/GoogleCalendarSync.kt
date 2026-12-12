@@ -1,10 +1,11 @@
-package com.roopesh.tatkshana
+package com.roopesh.tatkshana.calendar
 
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
+import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,7 +27,9 @@ data class DeviceCalendarAccount(
     val accountName: String,
     val accountType: String,
     val displayName: String,
-    val color: Int
+    val color: Int,
+    val syncEventsEnabled: Boolean = true,
+    val visible: Boolean = true
 ) {
     val uniqueKey: String
         get() = "$calendarId|$accountName"
@@ -50,14 +53,17 @@ data class CalendarSyncConfig(
     val syncEnabled: Boolean = false,
     val syncMode: CalendarSyncMode = CalendarSyncMode.ALL_ACCOUNTS,
     val selectedAccountKeys: Set<String> = emptySet(),
+    val ignoredEventIds: Set<String> = emptySet(),
     val lastSyncedMillis: Long = 0L
 )
 
 object GoogleCalendarSync {
+    private const val TAG = "TatkshanaCalSync"
     private const val PREFS_NAME = "tatkshana_gcal_sync_prefs"
     private const val KEY_SYNC_ENABLED = "sync_enabled"
     private const val KEY_SYNC_MODE = "sync_mode"
     private const val KEY_SELECTED_KEYS = "selected_account_keys"
+    private const val KEY_IGNORED_EVENT_IDS = "ignored_event_ids"
     private const val KEY_LAST_SYNCED = "last_synced_millis"
     private const val KEY_CACHED_EVENTS = "cached_events_json"
 
@@ -79,11 +85,13 @@ object GoogleCalendarSync {
             CalendarSyncMode.ALL_ACCOUNTS
         }
         val selected = prefs.getStringSet(KEY_SELECTED_KEYS, emptySet())?.toSet() ?: emptySet()
+        val ignored = prefs.getStringSet(KEY_IGNORED_EVENT_IDS, emptySet())?.toSet() ?: emptySet()
         val lastSynced = prefs.getLong(KEY_LAST_SYNCED, 0L)
         return CalendarSyncConfig(
             syncEnabled = enabled,
             syncMode = mode,
             selectedAccountKeys = selected,
+            ignoredEventIds = ignored,
             lastSyncedMillis = lastSynced
         )
     }
@@ -94,8 +102,25 @@ object GoogleCalendarSync {
             .putBoolean(KEY_SYNC_ENABLED, config.syncEnabled)
             .putString(KEY_SYNC_MODE, config.syncMode.name)
             .putStringSet(KEY_SELECTED_KEYS, config.selectedAccountKeys)
+            .putStringSet(KEY_IGNORED_EVENT_IDS, config.ignoredEventIds)
             .putLong(KEY_LAST_SYNCED, config.lastSyncedMillis)
             .apply()
+    }
+
+    fun isEventReminderIgnored(context: Context, eventId: String): Boolean {
+        return eventId in loadConfig(context).ignoredEventIds
+    }
+
+    fun setEventReminderIgnored(context: Context, eventId: String, ignored: Boolean): CalendarSyncConfig {
+        val current = loadConfig(context)
+        val nextIgnored = if (ignored) {
+            current.ignoredEventIds + eventId
+        } else {
+            current.ignoredEventIds - eventId
+        }
+        val updated = current.copy(ignoredEventIds = nextIgnored)
+        saveConfig(context, updated)
+        return updated
     }
 
     fun loadCachedEvents(context: Context): List<SyncedCalendarEvent> {
@@ -170,7 +195,9 @@ object GoogleCalendarSync {
             CalendarContract.Calendars.ACCOUNT_NAME,
             CalendarContract.Calendars.ACCOUNT_TYPE,
             CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
-            CalendarContract.Calendars.CALENDAR_COLOR
+            CalendarContract.Calendars.CALENDAR_COLOR,
+            CalendarContract.Calendars.SYNC_EVENTS,
+            CalendarContract.Calendars.VISIBLE
         )
 
         val result = mutableListOf<DeviceCalendarAccount>()
@@ -187,6 +214,8 @@ object GoogleCalendarSync {
                 val accTypeIdx = cursor.getColumnIndex(CalendarContract.Calendars.ACCOUNT_TYPE)
                 val dispNameIdx = cursor.getColumnIndex(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
                 val colorIdx = cursor.getColumnIndex(CalendarContract.Calendars.CALENDAR_COLOR)
+                val syncIdx = cursor.getColumnIndex(CalendarContract.Calendars.SYNC_EVENTS)
+                val visIdx = cursor.getColumnIndex(CalendarContract.Calendars.VISIBLE)
 
                 while (cursor.moveToNext()) {
                     val calId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
@@ -198,21 +227,38 @@ object GoogleCalendarSync {
                     } else {
                         0xFF38BDF8.toInt()
                     }
+                    val syncEnabled = if (syncIdx >= 0 && !cursor.isNull(syncIdx)) {
+                        cursor.getInt(syncIdx) != 0
+                    } else {
+                        true
+                    }
+                    val visible = if (visIdx >= 0 && !cursor.isNull(visIdx)) {
+                        cursor.getInt(visIdx) != 0
+                    } else {
+                        true
+                    }
 
                     if (calId >= 0L) {
+                        Log.d(
+                            TAG,
+                            "Cal id=$calId acc=$accName disp=$dispName syncEvents=$syncEnabled visible=$visible"
+                        )
                         result.add(
                             DeviceCalendarAccount(
                                 calendarId = calId,
                                 accountName = accName.ifBlank { dispName },
                                 accountType = accType,
                                 displayName = dispName.ifBlank { accName },
-                                color = color
+                                color = color,
+                                syncEventsEnabled = syncEnabled,
+                                visible = visible
                             )
                         )
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to query device calendars", e)
         }
         return result
     }
@@ -255,6 +301,32 @@ object GoogleCalendarSync {
         return SyncedItemKind.EVENT
     }
 
+    private fun parseDurationMillis(duration: String?): Long {
+        if (duration.isNullOrBlank()) return 3_600_000L
+        return try {
+            var total = 0L
+            val numBuf = StringBuilder()
+            for (ch in duration) {
+                if (ch.isDigit()) {
+                    numBuf.append(ch)
+                } else if (numBuf.isNotEmpty()) {
+                    val value = numBuf.toString().toLong()
+                    numBuf.clear()
+                    when (ch) {
+                        'W' -> total += value * 7L * 86_400_000L
+                        'D' -> total += value * 86_400_000L
+                        'H' -> total += value * 3_600_000L
+                        'M' -> total += value * 60_000L
+                        'S' -> total += value * 1_000L
+                    }
+                }
+            }
+            if (total > 0L) total else 3_600_000L
+        } catch (_: Exception) {
+            3_600_000L
+        }
+    }
+
     fun syncEventsNow(
         context: Context,
         config: CalendarSyncConfig = loadConfig(context)
@@ -275,7 +347,7 @@ object GoogleCalendarSync {
 
         val windowEnd = Calendar.getInstance().apply {
             timeInMillis = now
-            add(Calendar.DAY_OF_YEAR, 365)
+            add(Calendar.YEAR, 5)
             set(Calendar.HOUR_OF_DAY, 23)
             set(Calendar.MINUTE, 59)
             set(Calendar.SECOND, 59)
@@ -284,16 +356,20 @@ object GoogleCalendarSync {
 
         val accounts = getDeviceAccounts(context)
         val accountMap = accounts.associateBy { it.calendarId }
+
         val allowedCalendarIds: Set<Long>? = when (config.syncMode) {
             CalendarSyncMode.ALL_ACCOUNTS -> null
             CalendarSyncMode.CUSTOM_ACCOUNTS -> {
                 if (config.selectedAccountKeys.isEmpty()) {
                     emptySet()
                 } else {
-                    accounts
-                        .filter { it.uniqueKey in config.selectedAccountKeys }
-                        .map { it.calendarId }
-                        .toSet()
+                    val selectedAccounts = accounts.filter { it.uniqueKey in config.selectedAccountKeys }
+                    val selectedEmails = selectedAccounts.map { it.accountName.lowercase() }.toSet()
+                    // Include selected calendar IDs and any sub-calendar under the same selected email
+                    accounts.filter {
+                        it.uniqueKey in config.selectedAccountKeys ||
+                                (selectedEmails.isNotEmpty() && it.accountName.lowercase() in selectedEmails)
+                    }.map { it.calendarId }.toSet()
                 }
             }
         }
@@ -306,7 +382,7 @@ object GoogleCalendarSync {
 
         val collected = linkedMapOf<String, SyncedCalendarEvent>()
 
-        // 1. Query CalendarContract.Instances so recurring meetings/calls/events are expanded
+        // 1. Expanded instances (handles recurring series & exceptions)
         val instancesUri = ContentUris.appendId(
             CalendarContract.Instances.CONTENT_URI.buildUpon(),
             windowStart
@@ -320,7 +396,8 @@ object GoogleCalendarSync {
             CalendarContract.Instances.END,
             CalendarContract.Instances.ALL_DAY,
             CalendarContract.Instances.EVENT_LOCATION,
-            CalendarContract.Instances.DESCRIPTION
+            CalendarContract.Instances.DESCRIPTION,
+            CalendarContract.Instances.STATUS
         )
 
         try {
@@ -339,12 +416,16 @@ object GoogleCalendarSync {
                 val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
                 val locIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
                 val descIdx = cursor.getColumnIndex(CalendarContract.Instances.DESCRIPTION)
+                val statusIdx = cursor.getColumnIndex(CalendarContract.Instances.STATUS)
 
                 while (cursor.moveToNext()) {
                     val calId = if (calIdIdx >= 0) cursor.getLong(calIdIdx) else -1L
                     if (allowedCalendarIds != null && calId !in allowedCalendarIds) {
                         continue
                     }
+
+                    val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else 0
+                    if (status == CalendarContract.Events.STATUS_CANCELED) continue
 
                     val evId = if (evIdIdx >= 0) cursor.getLong(evIdIdx).toString() else ""
                     val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty().trim() else ""
@@ -378,30 +459,31 @@ object GoogleCalendarSync {
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Instances query error", e)
         }
 
-        // 2. Also query CalendarContract.Events directly as a safeguard for any non-expanded events
+        // 2. Unfiltered Events query (no SQL WHERE clause so OEM provider filters cannot drop rows)
         val eventProjection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.CALENDAR_ID,
             CalendarContract.Events.TITLE,
             CalendarContract.Events.DTSTART,
             CalendarContract.Events.DTEND,
+            CalendarContract.Events.DURATION,
             CalendarContract.Events.ALL_DAY,
             CalendarContract.Events.EVENT_LOCATION,
-            CalendarContract.Events.DESCRIPTION
+            CalendarContract.Events.DESCRIPTION,
+            CalendarContract.Events.DELETED,
+            CalendarContract.Events.STATUS
         )
-
-        val eventSelection = "${CalendarContract.Events.DTSTART} <= ? AND (IFNULL(${CalendarContract.Events.DTEND}, ${CalendarContract.Events.DTSTART}) >= ?)"
-        val eventArgs = arrayOf(windowEnd.toString(), windowStart.toString())
 
         try {
             context.contentResolver.query(
                 CalendarContract.Events.CONTENT_URI,
                 eventProjection,
-                eventSelection,
-                eventArgs,
+                null,
+                null,
                 "${CalendarContract.Events.DTSTART} ASC"
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(CalendarContract.Events._ID)
@@ -409,9 +491,12 @@ object GoogleCalendarSync {
                 val titleIdx = cursor.getColumnIndex(CalendarContract.Events.TITLE)
                 val startIdx = cursor.getColumnIndex(CalendarContract.Events.DTSTART)
                 val endIdx = cursor.getColumnIndex(CalendarContract.Events.DTEND)
+                val durIdx = cursor.getColumnIndex(CalendarContract.Events.DURATION)
                 val allDayIdx = cursor.getColumnIndex(CalendarContract.Events.ALL_DAY)
                 val locIdx = cursor.getColumnIndex(CalendarContract.Events.EVENT_LOCATION)
                 val descIdx = cursor.getColumnIndex(CalendarContract.Events.DESCRIPTION)
+                val delIdx = cursor.getColumnIndex(CalendarContract.Events.DELETED)
+                val statusIdx = cursor.getColumnIndex(CalendarContract.Events.STATUS)
 
                 while (cursor.moveToNext()) {
                     val calId = if (calIdIdx >= 0) cursor.getLong(calIdIdx) else -1L
@@ -419,11 +504,24 @@ object GoogleCalendarSync {
                         continue
                     }
 
+                    val deleted = if (delIdx >= 0 && !cursor.isNull(delIdx)) cursor.getInt(delIdx) != 0 else false
+                    if (deleted) continue
+
+                    val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else 0
+                    if (status == CalendarContract.Events.STATUS_CANCELED) continue
+
                     val evId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else ""
                     val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty().trim() else ""
                     val startMillis = if (startIdx >= 0) cursor.getLong(startIdx) else 0L
-                    val rawEnd = if (endIdx >= 0 && !cursor.isNull(endIdx)) cursor.getLong(endIdx) else startMillis
-                    val endMillis = if (rawEnd >= startMillis) rawEnd else startMillis
+                    if (startMillis !in windowStart..windowEnd) continue
+
+                    val rawEnd = if (endIdx >= 0 && !cursor.isNull(endIdx)) cursor.getLong(endIdx) else 0L
+                    val durationStr = if (durIdx >= 0) cursor.getString(durIdx) else null
+                    val endMillis = when {
+                        rawEnd >= startMillis && rawEnd > 0L -> rawEnd
+                        !durationStr.isNullOrBlank() -> startMillis + parseDurationMillis(durationStr)
+                        else -> startMillis
+                    }
                     val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
                     val location = if (locIdx >= 0) cursor.getString(locIdx).orEmpty().trim() else ""
                     val description = if (descIdx >= 0) cursor.getString(descIdx).orEmpty().trim() else ""
@@ -453,7 +551,8 @@ object GoogleCalendarSync {
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Events query error", e)
         }
 
         val sorted = collected.values.sortedBy { it.startMillis }

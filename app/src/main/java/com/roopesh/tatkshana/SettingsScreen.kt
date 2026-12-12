@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,7 +20,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +55,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,7 +72,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,12 +83,21 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.roopesh.tatkshana.battery.BatteryMonitorService
+import com.roopesh.tatkshana.battery.BatteryMonitorStorage
+import com.roopesh.tatkshana.calendar.CalendarSyncMode
+import com.roopesh.tatkshana.calendar.GoogleCalendarSync
+import com.roopesh.tatkshana.calendar.SyncedCalendarEvent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val BrandBlue = Color(0xFF38BDF8)
 private val AccentGreen = Color(0xFF34D399)
+private val WarningAmber = Color(0xFFFBBF24)
 private val CardSurface = Color(0xFF1A2234)
 private val TextPrimary = Color(0xFFF8FAFC)
 private val TextSecondary = Color(0xFF94A3B8)
@@ -96,7 +113,8 @@ private enum class SettingIconType {
     AUDIO,
     FULLSCREEN,
     LAYERS,
-    CALENDAR_SYNC
+    CALENDAR_SYNC,
+    BATTERY
 }
 
 @Composable
@@ -349,6 +367,216 @@ private fun SettingsRowIcon(
                     cap = StrokeCap.Round
                 )
             }
+
+            SettingIconType.BATTERY -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(size.width * 0.14f, size.height * 0.30f),
+                    size = Size(size.width * 0.64f, size.height * 0.40f),
+                    cornerRadius = CornerRadius(size.minDimension * 0.08f, size.minDimension * 0.08f),
+                    style = strokeStyle
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(size.width * 0.81f, size.height * 0.42f),
+                    size = Size(size.width * 0.07f, size.height * 0.16f),
+                    cornerRadius = CornerRadius(2f, 2f)
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(size.width * 0.22f, size.height * 0.38f),
+                    size = Size(size.width * 0.24f, size.height * 0.24f),
+                    cornerRadius = CornerRadius(2f, 2f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryThresholdStringKnob(
+    percent: Int,
+    onPercentChange: (Int) -> Unit,
+    onDragFinished: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val padPx = remember(density) { with(density) { 18.dp.toPx() } }
+
+    val clampedPercent = percent.coerceIn(0, 100)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragWobble by remember { mutableFloatStateOf(0f) }
+    var livePercent by remember { mutableIntStateOf(clampedPercent) }
+    if (!isDragging) {
+        livePercent = clampedPercent
+    }
+
+    fun xToPercent(x: Float, width: Float): Int {
+        val usableWidth = (width - padPx * 2f).coerceAtLeast(1f)
+        val fraction = ((x - padPx) / usableWidth).coerceIn(0f, 1f)
+        return (fraction * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Drag string & knob (0–100%)",
+                color = TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Surface(
+                color = WarningAmber.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = "$livePercent%",
+                    color = WarningAmber,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .pointerInput(padPx) {
+                    detectTapGestures { offset ->
+                        val nextPct = xToPercent(offset.x, size.width.toFloat())
+                        livePercent = nextPct
+                        dragWobble = 0f
+                        onPercentChange(nextPct)
+                        onDragFinished(nextPct)
+                    }
+                }
+                .pointerInput(padPx) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val nextPct = xToPercent(offset.x, size.width.toFloat())
+                            livePercent = nextPct
+                            onPercentChange(nextPct)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            dragWobble = 0f
+                            onDragFinished(livePercent)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            dragWobble = 0f
+                            onDragFinished(livePercent)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val nextPct = xToPercent(change.position.x, size.width.toFloat())
+                            livePercent = nextPct
+                            dragWobble = (dragAmount.y * 0.45f).coerceIn(-12f, 12f)
+                            onPercentChange(nextPct)
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val pad = 18.dp.toPx()
+                val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
+                val centerY = size.height / 2f
+                val knobX = pad + (livePercent / 100f) * usableWidth
+
+                listOf(0, 25, 50, 75, 100).forEach { mark ->
+                    val mx = pad + (mark / 100f) * usableWidth
+                    drawLine(
+                        color = Color(0xFF475569),
+                        start = Offset(mx, centerY + 12.dp.toPx()),
+                        end = Offset(mx, centerY + 18.dp.toPx()),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                val stringPath = Path().apply {
+                    moveTo(pad, centerY)
+                    val segments = 24
+                    for (i in 1..segments) {
+                        val t = i.toFloat() / segments
+                        val sx = pad + t * usableWidth
+                        val distRatio = 1f - (abs(sx - knobX) / usableWidth).coerceIn(0f, 1f)
+                        val pullOffset = if (isDragging) sin(t * Math.PI).toFloat() * dragWobble * distRatio else 0f
+                        val sy = if (abs(sx - knobX) <= usableWidth * 0.18f) {
+                            val localPull = 1f - (abs(sx - knobX) / (usableWidth * 0.18f))
+                            centerY + (localPull * 2.5.dp.toPx()) + pullOffset
+                        } else {
+                            centerY + pullOffset
+                        }
+                        lineTo(sx, sy)
+                    }
+                }
+
+                drawLine(
+                    color = Color(0xFF334155),
+                    start = Offset(pad, centerY),
+                    end = Offset(size.width - pad, centerY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                drawPath(
+                    path = stringPath,
+                    color = WarningAmber,
+                    style = Stroke(
+                        width = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+
+                drawCircle(color = Color(0xFF64748B), radius = 4.dp.toPx(), center = Offset(pad, centerY))
+                drawCircle(color = Color(0xFF64748B), radius = 4.dp.toPx(), center = Offset(size.width - pad, centerY))
+
+                val knobRadius = if (isDragging) 14.dp.toPx() else 12.dp.toPx()
+                drawCircle(
+                    color = WarningAmber.copy(alpha = 0.24f),
+                    radius = knobRadius + 5.dp.toPx(),
+                    center = Offset(knobX, centerY)
+                )
+                drawCircle(
+                    color = Color(0xFF0F172A),
+                    radius = knobRadius,
+                    center = Offset(knobX, centerY)
+                )
+                drawCircle(
+                    color = WarningAmber,
+                    radius = knobRadius,
+                    center = Offset(knobX, centerY),
+                    style = Stroke(width = 3.dp.toPx())
+                )
+                drawCircle(
+                    color = WarningAmber,
+                    radius = 4.dp.toPx(),
+                    center = Offset(knobX, centerY)
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "0%", color = TextSecondary, fontSize = 10.sp)
+            Text(text = "25%", color = TextSecondary, fontSize = 10.sp)
+            Text(text = "50%", color = TextSecondary, fontSize = 10.sp)
+            Text(text = "75%", color = TextSecondary, fontSize = 10.sp)
+            Text(text = "100%", color = TextSecondary, fontSize = 10.sp)
         }
     }
 }
@@ -390,6 +618,24 @@ private enum class PermissionSettingRow(
     )
 }
 
+private fun buildSyncDiagnosticSummary(
+    synced: List<SyncedCalendarEvent>,
+    matchedCalendarCount: Int
+): String {
+    val now = System.currentTimeMillis()
+    val fmt = SimpleDateFormat("dd MMM hh:mm a", Locale.getDefault())
+    val upcoming = synced.filter { it.endMillis >= now || it.startMillis >= now }
+    val previewSource = upcoming.ifEmpty { synced }
+    val sample = previewSource.take(5).joinToString(" | ") { ev ->
+        "${ev.title} (${fmt.format(Date(ev.startMillis))})"
+    }
+    return if (sample.isBlank()) {
+        "Synced 0 events across $matchedCalendarCount calendar(s)"
+    } else {
+        "Synced ${synced.size} (${upcoming.size} upcoming) from $matchedCalendarCount cal(s): $sample"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -401,12 +647,17 @@ fun SettingsScreen(
 
     var isPermissionsExpanded by remember { mutableStateOf(false) }
     var isCalendarSyncExpanded by remember { mutableStateOf(false) }
+    var isBatteryMonitorExpanded by remember { mutableStateOf(BatteryMonitorStorage.loadConfig(context).enabled) }
 
     var permissionStates by remember { mutableStateOf(readPermissionStates(context)) }
     var hasCalendarPermission by remember { mutableStateOf(GoogleCalendarSync.hasCalendarPermission(context)) }
     var syncConfig by remember { mutableStateOf(GoogleCalendarSync.loadConfig(context)) }
     var deviceAccounts by remember { mutableStateOf(GoogleCalendarSync.getDeviceAccounts(context)) }
     var cachedEventCount by remember { mutableStateOf(GoogleCalendarSync.loadCachedEvents(context).size) }
+    var lastDiagnosticText by remember { mutableStateOf<String?>(null) }
+
+    var batteryConfig by remember { mutableStateOf(BatteryMonitorStorage.loadConfig(context)) }
+    var liveBatteryStatus by remember { mutableStateOf(BatteryMonitorStorage.readCurrentBatteryStatus(context)) }
 
     val refreshAll = {
         permissionStates = readPermissionStates(context)
@@ -428,6 +679,10 @@ fun SettingsScreen(
             deviceAccounts = emptyList()
             cachedEventCount = GoogleCalendarSync.loadCachedEvents(context).size
         }
+
+        batteryConfig = BatteryMonitorStorage.loadConfig(context)
+        liveBatteryStatus = BatteryMonitorStorage.readCurrentBatteryStatus(context)
+        BatteryMonitorService.syncServiceState(context)
     }
 
     val runtimePermissionLauncher = rememberLauncherForActivityResult(
@@ -685,6 +940,7 @@ fun SettingsScreen(
                                                 GoogleCalendarSync.clearCachedEvents(context)
                                                 syncConfig = updated
                                                 cachedEventCount = 0
+                                                lastDiagnosticText = null
                                             } else if (!GoogleCalendarSync.hasCalendarPermission(context)) {
                                                 val pending = syncConfig.copy(syncEnabled = true)
                                                 GoogleCalendarSync.saveConfig(context, pending)
@@ -902,13 +1158,29 @@ fun SettingsScreen(
                                                     syncConfig
                                                 }
                                                 GoogleCalendarSync.saveConfig(context, enabledCfg)
+                                                val accounts = GoogleCalendarSync.getDeviceAccounts(context)
+                                                deviceAccounts = accounts
+                                                val matchedCount = when (enabledCfg.syncMode) {
+                                                    CalendarSyncMode.ALL_ACCOUNTS -> accounts.size
+                                                    CalendarSyncMode.CUSTOM_ACCOUNTS -> accounts.count { it.uniqueKey in enabledCfg.selectedAccountKeys }
+                                                }
                                                 val synced = GoogleCalendarSync.syncEventsNow(context, enabledCfg)
                                                 syncConfig = GoogleCalendarSync.loadConfig(context)
                                                 cachedEventCount = synced.size
+
+                                                val summary = buildSyncDiagnosticSummary(synced, matchedCount)
+                                                lastDiagnosticText = summary
+                                                Log.d("TatkshanaCalSync", summary)
+                                                synced.forEach { ev ->
+                                                    Log.d(
+                                                        "TatkshanaCalSync",
+                                                        "Event: title=${ev.title}, start=${Date(ev.startMillis)}, acc=${ev.accountName}, cal=${ev.calendarName}"
+                                                    )
+                                                }
                                                 Toast.makeText(
                                                     context,
-                                                    "Synced ${synced.size} calendar event(s)",
-                                                    Toast.LENGTH_SHORT
+                                                    summary,
+                                                    Toast.LENGTH_LONG
                                                 ).show()
                                             },
                                             colors = ButtonDefaults.buttonColors(
@@ -925,6 +1197,185 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
+
+                                    if (!lastDiagnosticText.isNullOrBlank()) {
+                                        Surface(
+                                            color = Color(0xFF0F1623),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .border(1.dp, Color(0xFF263248), RoundedCornerShape(10.dp))
+                                        ) {
+                                            Text(
+                                                text = lastDiagnosticText.orEmpty(),
+                                                color = BrandBlue,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Expandable Battery Monitoring Dropdown Card
+            item(key = "battery_monitoring_card") {
+                val (currentPct, isChargingNow) = liveBatteryStatus
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFF334155).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isBatteryMonitorExpanded = !isBatteryMonitorExpanded }
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            SettingsRowIcon(
+                                type = SettingIconType.BATTERY,
+                                tint = if (batteryConfig.enabled) WarningAmber else BrandBlue
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Battery Monitoring",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    text = if (batteryConfig.enabled) {
+                                        "On • Alert at ${batteryConfig.minPercent}% & every 5% drop"
+                                    } else {
+                                        "Off • Low-battery reminder alerts"
+                                    },
+                                    color = if (batteryConfig.enabled) AccentGreen else TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = batteryConfig.enabled,
+                                onCheckedChange = { enable ->
+                                    BatteryMonitorStorage.setEnabled(context, enable)
+                                    batteryConfig = BatteryMonitorStorage.loadConfig(context)
+                                    BatteryMonitorService.syncServiceState(context)
+                                    if (enable) {
+                                        isBatteryMonitorExpanded = true
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF06131C),
+                                    checkedTrackColor = BrandBlue,
+                                    uncheckedThumbColor = Color(0xFF94A3B8),
+                                    uncheckedTrackColor = Color(0xFF0F1623),
+                                    uncheckedBorderColor = Color(0xFF334155)
+                                )
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = batteryConfig.enabled && isBatteryMonitorExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = Color(0xFF263248)
+                                )
+
+                                Text(
+                                    text = "Minimum Battery % Alert Limit",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+
+                                BatteryThresholdStringKnob(
+                                    percent = batteryConfig.minPercent,
+                                    onPercentChange = { updatedPct ->
+                                        batteryConfig = batteryConfig.copy(minPercent = updatedPct)
+                                    },
+                                    onDragFinished = { finalPct ->
+                                        BatteryMonitorStorage.setMinPercent(context, finalPct)
+                                        batteryConfig = BatteryMonitorStorage.loadConfig(context)
+                                        BatteryMonitorService.syncServiceState(context)
+                                    }
+                                )
+
+                                Surface(
+                                    color = Color(0xFF0F1623),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, Color(0xFF263248), RoundedCornerShape(12.dp))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val nextDrop = (batteryConfig.minPercent - 5).coerceAtLeast(0)
+                                        Text(
+                                            text = "How alerts behave:",
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                        Text(
+                                            text = "• Triggers at ${batteryConfig.minPercent}% and again every 5% drop (e.g. ${batteryConfig.minPercent}%, $nextDrop%, ...).",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "• Alert pop-up runs for 20 seconds with Stop Battery Monitor and Skip for Now options.",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "• Pauses automatically while plugged in / charging.",
+                                            color = AccentGreen,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Current battery: $currentPct% (${if (isChargingNow) "Charging — alerts paused" else "On battery"})",
+                                            color = if (isChargingNow) AccentGreen else BrandBlue,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { BatteryMonitorService.triggerTestAlert(context) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = WarningAmber,
+                                        contentColor = Color(0xFF06131C)
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Test Alert Now (20s)",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
                                 }
                             }
                         }

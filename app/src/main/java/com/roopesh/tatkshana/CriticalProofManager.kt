@@ -11,7 +11,12 @@ import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.MediaController
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -80,13 +87,20 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+
+enum class ProofMediaType(val label: String) {
+    IMAGE("Photo"),
+    VIDEO("Video")
+}
+
 data class CriticalProofRecord(
     val id: String,
     val taskId: String,
     val taskTitle: String,
     val grade: String?,
     val timestampMillis: Long,
-    val imagePath: String
+    val imagePath: String,
+    val mediaType: ProofMediaType = ProofMediaType.IMAGE
 )
 
 private fun shareProofRecord(
@@ -96,12 +110,13 @@ private fun shareProofRecord(
 ) {
     val file = File(item.imagePath)
     if (!file.exists()) {
-        Toast.makeText(context, "Proof image file not found.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Proof file not found.", Toast.LENGTH_SHORT).show()
         return
     }
 
+    val mediaKindLabel = if (item.mediaType == ProofMediaType.VIDEO) "Video Proof" else "Proof Image"
     val summaryText = buildString {
-        append("Tatkshana Critical Proof: ${item.taskTitle}")
+        append("Tatkshana Critical $mediaKindLabel: ${item.taskTitle}")
         if (!item.grade.isNullOrBlank()) {
             append("\nGrade: ${item.grade}")
         }
@@ -120,8 +135,10 @@ private fun shareProofRecord(
         return
     }
 
+    val mimeType = if (item.mediaType == ProofMediaType.VIDEO) "video/mp4" else "image/jpeg"
+
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "image/jpeg"
+        type = mimeType
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_SUBJECT, "Tatkshana Proof • ${item.taskTitle}")
         putExtra(Intent.EXTRA_TEXT, summaryText)
@@ -130,7 +147,7 @@ private fun shareProofRecord(
     }
 
     try {
-        val chooser = Intent.createChooser(shareIntent, "Share Proof Image & Details").apply {
+        val chooser = Intent.createChooser(shareIntent, "Share Proof & Details").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -150,6 +167,23 @@ object CriticalProofManager {
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun createPendingProofVideoFile(
+        context: Context,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): File {
+        val dir = File(context.filesDir, PROOFS_DIR_NAME).apply { mkdirs() }
+        return File(dir, "proof_video_$timestampMillis.mp4")
+    }
+
+    fun getVideoUriForCapture(context: Context, videoFile: File): Uri? {
+        return try {
+            val authority = "${context.packageName}.fileprovider"
+            FileProvider.getUriForFile(context, authority, videoFile)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun stampBottomDetails(
@@ -273,9 +307,38 @@ object CriticalProofManager {
                 taskTitle = task.title,
                 grade = grade,
                 timestampMillis = timestampMillis,
-                imagePath = file.absolutePath
+                imagePath = file.absolutePath,
+                mediaType = ProofMediaType.IMAGE
             )
 
+            val existing = loadProofs(context).toMutableList()
+            existing.add(0, record)
+            saveProofIndex(context, existing)
+            record
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveVideoProof(
+        context: Context,
+        videoFile: File,
+        task: ReminderTask,
+        grade: String?,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): CriticalProofRecord? {
+        return try {
+            if (!videoFile.exists() || videoFile.length() <= 0L) return null
+            val proofId = UUID.randomUUID().toString()
+            val record = CriticalProofRecord(
+                id = proofId,
+                taskId = task.id,
+                taskTitle = task.title,
+                grade = grade,
+                timestampMillis = timestampMillis,
+                imagePath = videoFile.absolutePath,
+                mediaType = ProofMediaType.VIDEO
+            )
             val existing = loadProofs(context).toMutableList()
             existing.add(0, record)
             saveProofIndex(context, existing)
@@ -312,6 +375,12 @@ object CriticalProofManager {
                     val obj = array.optJSONObject(i) ?: continue
                     val path = obj.optString("imagePath")
                     if (path.isBlank() || !File(path).exists()) continue
+                    val typeName = obj.optString("mediaType", ProofMediaType.IMAGE.name)
+                    val parsedType = try {
+                        ProofMediaType.valueOf(typeName)
+                    } catch (_: Exception) {
+                        ProofMediaType.IMAGE
+                    }
                     add(
                         CriticalProofRecord(
                             id = obj.optString("id"),
@@ -319,7 +388,8 @@ object CriticalProofManager {
                             taskTitle = obj.optString("taskTitle"),
                             grade = obj.optString("grade").takeIf { it.isNotBlank() && it != "null" },
                             timestampMillis = obj.optLong("timestampMillis"),
-                            imagePath = path
+                            imagePath = path,
+                            mediaType = parsedType
                         )
                     )
                 }
@@ -343,6 +413,7 @@ object CriticalProofManager {
                         put("grade", item.grade ?: JSONObject.NULL)
                         put("timestampMillis", item.timestampMillis)
                         put("imagePath", item.imagePath)
+                        put("mediaType", item.mediaType.name)
                     }
                 )
             }
@@ -467,7 +538,7 @@ fun PastProofBottomBarButton(
 @Composable
 private fun FullscreenProofViewerDialog(
     item: CriticalProofRecord,
-    bitmap: Bitmap,
+    bitmap: Bitmap?,
     formattedTime: String,
     onDismiss: () -> Unit,
     onShare: () -> Unit,
@@ -502,7 +573,7 @@ private fun FullscreenProofViewerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = formattedTime,
+                            text = "${item.mediaType.label} • $formattedTime",
                             color = Color(0xFF38BDF8),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -528,14 +599,46 @@ private fun FullscreenProofViewerDialog(
                         .weight(1f)
                         .padding(vertical = 12.dp)
                 ) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Full proof for ${item.taskTitle}",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
-                    )
+                    if (item.mediaType == ProofMediaType.VIDEO) {
+                        DisposableEffect(item.imagePath) {
+                            onDispose {}
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    setBackgroundColor(AndroidColor.BLACK)
+                                    val videoView = VideoView(ctx).apply {
+                                        layoutParams = FrameLayout.LayoutParams(
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            Gravity.CENTER
+                                        )
+                                        setVideoPath(item.imagePath)
+                                        val controller = MediaController(ctx)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = false
+                                            start()
+                                        }
+                                    }
+                                    addView(videoView)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                        )
+                    } else if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Full proof for ${item.taskTitle}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                        )
+                    }
                 }
 
                 Row(
@@ -586,7 +689,7 @@ fun PastCriticalProofsSheet(
     val displayedProofs = remember(proofs) {
         mutableStateListOf<CriticalProofRecord>().apply { addAll(proofs) }
     }
-    var fullscreenSelection by remember { mutableStateOf<Pair<CriticalProofRecord, Bitmap>?>(null) }
+    var fullscreenSelection by remember { mutableStateOf<Pair<CriticalProofRecord, Bitmap?>?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<CriticalProofRecord?>(null) }
 
     fun handleDeleteProof(target: CriticalProofRecord) {
@@ -608,14 +711,14 @@ fun PastCriticalProofsSheet(
             textContentColor = Color(0xFFCBD5E1),
             title = {
                 Text(
-                    text = "Delete Proof Photo?",
+                    text = "Delete Proof?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp
                 )
             },
             text = {
                 Text(
-                    text = "This permanently removes \"${itemToDelete.taskTitle}\" proof image and entry from app storage.",
+                    text = "This permanently removes \"${itemToDelete.taskTitle}\" proof and entry from app storage.",
                     fontSize = 13.sp
                 )
             },
@@ -716,7 +819,7 @@ fun PastCriticalProofsSheet(
                         .height(200.dp)
                 ) {
                     Text(
-                        text = "No proof photos saved yet.",
+                        text = "No proof photos or videos saved yet.",
                         color = Color(0xFF94A3B8),
                         fontSize = 14.sp
                     )
@@ -730,10 +833,14 @@ fun PastCriticalProofsSheet(
                         .height(540.dp)
                 ) {
                     items(displayedProofs, key = { it.id }) { item ->
-                        val bitmap = remember(item.imagePath) {
-                            try {
-                                BitmapFactory.decodeFile(item.imagePath)
-                            } catch (_: Exception) {
+                        val bitmap = remember(item.imagePath, item.mediaType) {
+                            if (item.mediaType == ProofMediaType.IMAGE) {
+                                try {
+                                    BitmapFactory.decodeFile(item.imagePath)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            } else {
                                 null
                             }
                         }
@@ -763,7 +870,10 @@ fun PastCriticalProofsSheet(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF38BDF8))
+                                                .background(
+                                                    if (item.mediaType == ProofMediaType.VIDEO) Color(0xFFA78BFA)
+                                                    else Color(0xFF38BDF8)
+                                                )
                                         )
                                         Text(
                                             text = item.taskTitle,
@@ -775,53 +885,105 @@ fun PastCriticalProofsSheet(
                                         )
                                     }
 
-                                    if (!item.grade.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Surface(
-                                            color = Color(0xFF38BDF8).copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
+                                            color = if (item.mediaType == ProofMediaType.VIDEO) {
+                                                Color(0xFFA78BFA).copy(alpha = 0.16f)
+                                            } else {
+                                                Color(0xFF34D399).copy(alpha = 0.14f)
+                                            },
+                                            shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
-                                                text = item.grade.substringBefore(" -").trim(),
-                                                color = Color(0xFF38BDF8),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                text = item.mediaType.label.uppercase(),
+                                                color = if (item.mediaType == ProofMediaType.VIDEO) {
+                                                    Color(0xFFA78BFA)
+                                                } else {
+                                                    Color(0xFF34D399)
+                                                },
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                             )
+                                        }
+
+                                        if (!item.grade.isNullOrBlank()) {
+                                            Surface(
+                                                color = Color(0xFF38BDF8).copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = item.grade.substringBefore(" -").trim(),
+                                                    color = Color(0xFF38BDF8),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
-                                bitmap?.let { bmp ->
+                                if (item.mediaType == ProofMediaType.VIDEO) {
                                     Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(235.dp)
+                                            .height(170.dp)
                                             .clip(RoundedCornerShape(18.dp))
-                                            .border(1.dp, Color(0xFF28354D), RoundedCornerShape(18.dp))
-                                            .clickable { fullscreenSelection = item to bmp }
+                                            .background(Color(0xFF090E1A))
+                                            .border(1.dp, Color(0xFFA78BFA).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                                            .clickable { fullscreenSelection = item to null }
                                     ) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "Proof for ${item.taskTitle}",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        Surface(
-                                            color = Color(0xFF080C14).copy(alpha = 0.82f),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(10.dp)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "Fullscreen",
-                                                color = Color(0xFF38BDF8),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                text = "▶  PLAY RECORDED VIDEO",
+                                                color = Color(0xFFA78BFA),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 14.sp
                                             )
+                                            Text(
+                                                text = "Tap to watch in fullscreen player",
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    bitmap?.let { bmp ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(235.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .border(1.dp, Color(0xFF28354D), RoundedCornerShape(18.dp))
+                                                .clickable { fullscreenSelection = item to bmp }
+                                        ) {
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = "Proof for ${item.taskTitle}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Surface(
+                                                color = Color(0xFF080C14).copy(alpha = 0.82f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Fullscreen",
+                                                    color = Color(0xFF38BDF8),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -843,7 +1005,7 @@ fun PastCriticalProofsSheet(
                                             fontSize = 12.sp
                                         )
                                         Text(
-                                            text = "Captured: $formattedTime",
+                                            text = "Captured (${item.mediaType.label}): $formattedTime",
                                             color = Color(0xFF94A3B8),
                                             fontSize = 11.sp
                                         )

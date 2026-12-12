@@ -5,35 +5,19 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.roopesh.tatkshana.reminder.ReminderScheduleEngine
 import java.util.Calendar
 
 object AlarmScheduler {
 
-    fun scheduleTask(context: Context, task: ReminderTask, overrideTriggerMillis: Long? = null) {
-        if (!task.isEnabled) {
-            cancelTask(context, task.id)
-            return
-        }
+    const val EXTRA_IS_REMINDER_LEAD = "IS_REMINDER_LEAD"
+    const val EXTRA_REMINDER_LEAD_LABEL = "REMINDER_LEAD_LABEL"
 
-        val triggerAt = overrideTriggerMillis ?: computeNextTriggerMillis(task) ?: run {
-            cancelTask(context, task.id)
-            return
-        }
-
-        val updated = task.copy(triggerTimeMillis = triggerAt)
-        TaskStorage.updateTask(context, updated)
-
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, AlarmReceiver::class.java).apply {
-            putExtra("TASK_ID", task.id)
-        }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            task.id.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+    private fun scheduleExactAlarmClock(
+        alarmManager: AlarmManager,
+        triggerAt: Long,
+        pendingIntent: PendingIntent
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (alarmManager.canScheduleExactAlarms()) {
                 alarmManager.setAlarmClock(
@@ -51,6 +35,52 @@ object AlarmScheduler {
         }
     }
 
+    fun cancelFutureReminderLeadAlarms(context: Context, taskId: String) {
+        ReminderScheduleEngine.cancelAllReminderTriggers(context, taskId)
+    }
+
+    fun scheduleTask(context: Context, task: ReminderTask, overrideTriggerMillis: Long? = null) {
+        if (!task.isEnabled) {
+            cancelTask(context, task.id)
+            return
+        }
+
+        val eventMillis = overrideTriggerMillis ?: computeNextTriggerMillis(task) ?: run {
+            cancelTask(context, task.id)
+            return
+        }
+
+        val updated = task.copy(triggerTimeMillis = eventMillis)
+        TaskStorage.updateTask(context, updated)
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        if (task.priority == PriorityLevel.REMINDER) {
+            ReminderScheduleEngine.scheduleReminderTriggers(
+                context = context,
+                task = updated,
+                eventMillis = eventMillis,
+                scheduleExact = { am, triggerAt, pi ->
+                    scheduleExactAlarmClock(am, triggerAt, pi)
+                }
+            )
+            return
+        }
+
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            putExtra("TASK_ID", task.id)
+            putExtra(EXTRA_IS_REMINDER_LEAD, false)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            task.id.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        scheduleExactAlarmClock(alarmManager, eventMillis, pendingIntent)
+    }
+
     fun snoozeTask(context: Context, task: ReminderTask, snoozeMinutes: Int) {
         val nextMillis = System.currentTimeMillis() + snoozeMinutes * 60_000L
         scheduleTask(context, task, overrideTriggerMillis = nextMillis)
@@ -58,6 +88,8 @@ object AlarmScheduler {
 
     fun cancelTask(context: Context, taskId: String) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        ReminderScheduleEngine.cancelAllReminderTriggers(context, taskId)
+
         val intent = Intent(context, AlarmReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(
             context,

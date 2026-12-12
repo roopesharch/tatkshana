@@ -1,18 +1,20 @@
 package com.roopesh.tatkshana
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -75,7 +77,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.roopesh.tatkshana.reminder.ReminderLeadOption
 import com.roopesh.tatkshana.ui.theme.TatkshanaTheme
+import java.io.File
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,7 +90,7 @@ class AlarmRingingActivity : ComponentActivity() {
 
     private var isScreenOffReceiverRegistered = false
     private var activeTaskId: String? = null
-    private var activePriority: PriorityLevel = PriorityLevel.NORMAL
+    private var activePriority: PriorityLevel = PriorityLevel.ALARM
     private var isHandledAction: Boolean = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -108,6 +112,7 @@ class AlarmRingingActivity : ComponentActivity() {
             ?: intent.getStringExtra(AlarmLifecycleController.EXTRA_TASK_ID)
         activeTaskId = taskId
         val focusSnooze = intent.getBooleanExtra("FOCUS_SNOOZE", false)
+        val leadLabel = intent.getStringExtra(AlarmScheduler.EXTRA_REMINDER_LEAD_LABEL)
         val task = taskId?.let { TaskStorage.getTaskById(this, it) }
 
         if (task == null) {
@@ -128,7 +133,25 @@ class AlarmRingingActivity : ComponentActivity() {
                 ) {
                     AlarmRingingScreen(
                         task = task,
+                        leadLabel = leadLabel,
                         focusSnooze = focusSnooze,
+                        onDisableFutureReminders = {
+                            if (isHandledAction) return@AlarmRingingScreen
+                            isHandledAction = true
+                            AlarmLifecycleController.setRingingUiVisible(this, false, task.id)
+                            TaskStorage.disableFutureReminders(this, task.id)
+                            stopAlarmService(task.id)
+                            sendBroadcast(
+                                Intent(AlarmLifecycleController.ACTION_TASKS_UPDATED)
+                                    .setPackage(packageName)
+                            )
+                            Toast.makeText(
+                                this,
+                                "Future reminders turned off for \"${task.title}\"",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            closeSelfCompletely()
+                        },
                         onSnooze = { minutes ->
                             if (isHandledAction) return@AlarmRingingScreen
                             isHandledAction = true
@@ -245,6 +268,7 @@ class AlarmRingingActivity : ComponentActivity() {
         isScreenOffReceiverRegistered = false
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (activePriority == PriorityLevel.CRITICAL) {
@@ -312,10 +336,28 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 }
 
+private enum class PendingCameraMode {
+    PHOTO,
+    VIDEO
+}
+
+private fun sendPopupVisibilityCommand(context: Context, taskId: String, hideForCamera: Boolean) {
+    val intent = Intent(context, AlarmService::class.java).apply {
+        action = if (hideForCamera) "HIDE_POPUP_FOR_RINGING_UI" else "SHOW_POPUP_IF_NEEDED"
+        putExtra("TASK_ID", taskId)
+    }
+    try {
+        context.startService(intent)
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 fun AlarmRingingScreen(
     task: ReminderTask,
+    leadLabel: String? = null,
     focusSnooze: Boolean = false,
+    onDisableFutureReminders: () -> Unit = {},
     onSnooze: (Int) -> Unit,
     onCompleteAndStop: (List<TodoItem>, String?) -> Unit
 ) {
@@ -330,26 +372,72 @@ fun AlarmRingingScreen(
     }
 
     val priorityAccent = when (task.priority) {
-        PriorityLevel.NORMAL -> Color(0xFF34D399)
-        PriorityLevel.MEDIUM -> Color(0xFF38BDF8)
+        PriorityLevel.ALARM -> Color(0xFF34D399)
+        PriorityLevel.REMINDER -> Color(0xFF60A5FA)
         PriorityLevel.HIGH -> Color(0xFFFBBF24)
         PriorityLevel.CRITICAL -> Color(0xFFF87171)
     }
 
     val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
+    val eventFormatter = remember { SimpleDateFormat("EEE, dd MMM yyyy • hh:mm a", Locale.getDefault()) }
 
     val numA = remember { Random.nextInt(12, 39) }
     val numB = remember { Random.nextInt(11, 29) }
     var mathAnswer by remember { mutableStateOf("") }
 
     var proofBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var proofVideoFile by remember { mutableStateOf<File?>(null) }
+    var pendingVideoFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraMode by remember { mutableStateOf<PendingCameraMode?>(null) }
     var selectedGrade by remember { mutableStateOf("A - Completed Fully") }
     val grades = listOf("A - Completed Fully", "B - Done with Minor Delay", "C - Partial Progress")
+
+    val videoCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { recorded ->
+        val candidateFile = pendingVideoFile
+        pendingVideoFile = null
+        sendPopupVisibilityCommand(context, task.id, hideForCamera = false)
+
+        if (recorded && candidateFile != null && candidateFile.exists() && candidateFile.length() > 0L) {
+            proofBitmap = null
+            proofVideoFile = candidateFile
+        } else {
+            if (candidateFile?.exists() == true) {
+                candidateFile.delete()
+            }
+            Toast.makeText(context, "No video recorded.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchVideoRecorder() {
+        val outputFile = CriticalProofManager.createPendingProofVideoFile(context)
+        val outputUri: Uri? = CriticalProofManager.getVideoUriForCapture(context, outputFile)
+        if (outputUri == null) {
+            Toast.makeText(context, "Unable to prepare video storage URI.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingVideoFile = outputFile
+        sendPopupVisibilityCommand(context, task.id, hideForCamera = true)
+        try {
+            videoCaptureLauncher.launch(outputUri)
+        } catch (_: Exception) {
+            pendingVideoFile = null
+            if (outputFile.exists()) outputFile.delete()
+            sendPopupVisibilityCommand(context, task.id, hideForCamera = false)
+            Toast.makeText(context, "Camera video capture unavailable.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
+        sendPopupVisibilityCommand(context, task.id, hideForCamera = false)
         if (bitmap != null) {
+            proofVideoFile?.let { oldVid ->
+                if (oldVid.exists()) oldVid.delete()
+            }
+            proofVideoFile = null
             proofBitmap = CriticalProofManager.stampBottomDetails(
                 source = bitmap,
                 taskTitle = task.title,
@@ -359,20 +447,38 @@ fun AlarmRingingScreen(
         }
     }
 
+    fun launchPhotoCapture() {
+        sendPopupVisibilityCommand(context, task.id, hideForCamera = true)
+        try {
+            cameraLauncher.launch(null)
+        } catch (_: Exception) {
+            sendPopupVisibilityCommand(context, task.id, hideForCamera = false)
+            Toast.makeText(context, "Camera photo capture unavailable.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            cameraLauncher.launch(null)
+        val mode = pendingCameraMode
+        pendingCameraMode = null
+        if (granted || CriticalProofManager.hasCameraPermission(context)) {
+            when (mode) {
+                PendingCameraMode.VIDEO -> launchVideoRecorder()
+                PendingCameraMode.PHOTO, null -> launchPhotoCapture()
+            }
+        } else {
+            sendPopupVisibilityCommand(context, task.id, hideForCamera = false)
+            Toast.makeText(context, "Camera permission required for proof.", Toast.LENGTH_SHORT).show()
         }
     }
 
     val allTodosDone = todos.all { it.isDone }
+    val hasCriticalProof = proofBitmap != null || (proofVideoFile?.exists() == true)
     val canDismiss = when (task.priority) {
-        PriorityLevel.NORMAL -> true
-        PriorityLevel.MEDIUM -> allTodosDone
+        PriorityLevel.ALARM, PriorityLevel.REMINDER -> true
         PriorityLevel.HIGH -> allTodosDone && (mathAnswer.trim().toIntOrNull() == numA + numB)
-        PriorityLevel.CRITICAL -> allTodosDone && proofBitmap != null
+        PriorityLevel.CRITICAL -> allTodosDone && hasCriticalProof
     }
 
     val snoozePresets = listOf(
@@ -430,7 +536,11 @@ fun AlarmRingingScreen(
                         )
                         Spacer(modifier = Modifier.width(7.dp))
                         Text(
-                            text = task.priority.label.uppercase(),
+                            text = if (task.priority == PriorityLevel.REMINDER && !leadLabel.isNullOrBlank()) {
+                                "REMINDER • ${leadLabel.uppercase()}"
+                            } else {
+                                task.priority.label.uppercase()
+                            },
                             color = priorityAccent,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 11.sp,
@@ -463,7 +573,11 @@ fun AlarmRingingScreen(
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
                 Text(
-                    text = "TATKSHANA • ACTIVE ALARM",
+                    text = if (task.priority == PriorityLevel.REMINDER) {
+                        "TATKSHANA • UPCOMING EVENT REMINDER"
+                    } else {
+                        "TATKSHANA • ACTIVE ALARM"
+                    },
                     color = priorityAccent,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 11.sp,
@@ -477,6 +591,36 @@ fun AlarmRingingScreen(
                     color = Color(0xFFF8FAFC),
                     lineHeight = 36.sp
                 )
+
+                if (task.priority == PriorityLevel.REMINDER) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val reminderMsg = if (!leadLabel.isNullOrBlank()) {
+                        "Reminder for \"${task.title}\" — $leadLabel (${eventFormatter.format(Date(task.triggerTimeMillis))})."
+                    } else {
+                        "Reminder for \"${task.title}\" (${eventFormatter.format(Date(task.triggerTimeMillis))})."
+                    }
+                    Text(
+                        text = reminderMsg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFDBEAFE)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onDisableFutureReminders,
+                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Turn Off Future Reminders for This Event",
+                            color = Color(0xFFF87171),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = Color(0xFF223047))
                 Spacer(modifier = Modifier.height(12.dp))
@@ -488,9 +632,10 @@ fun AlarmRingingScreen(
                 )
                 Text(
                     text = when (task.priority) {
-                        PriorityLevel.NORMAL -> "Silent button turns off alarm; Volume button silences sound & keeps vibration"
-                        PriorityLevel.MEDIUM, PriorityLevel.HIGH -> "Silent or Volume button silences sound while keeping vibration until completed"
-                        PriorityLevel.CRITICAL -> "Critical alarm rings with sound & vibration up to 5 minutes until completed"
+                        PriorityLevel.ALARM -> "Silent button turns off alarm; Volume button silences sound & keeps vibration"
+                        PriorityLevel.REMINDER -> "Schedule: ${ReminderLeadOption.fromId(task.reminderLeadOptionId).shortSummary} unless turned off"
+                        PriorityLevel.HIGH -> "Silent or Volume button silences sound while keeping vibration until completed"
+                        PriorityLevel.CRITICAL -> "Critical alert rings with sound & vibration up to 5 minutes until completed"
                     },
                     fontSize = 12.sp,
                     color = Color(0xFF94A3B8),
@@ -604,7 +749,7 @@ fun AlarmRingingScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "HIGH PRIORITY CHALLENGE",
+                            text = "HIGH ALERT CHALLENGE",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 11.sp,
                             color = Color(0xFFFBBF24),
@@ -641,34 +786,66 @@ fun AlarmRingingScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "CRITICAL PHOTO PROOF & GRADING",
+                            text = "CRITICAL ALERT PHOTO / VIDEO PROOF & GRADING",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 11.sp,
                             color = Color(0xFFF87171),
                             letterSpacing = 1.1.sp
                         )
 
-                        Button(
-                            onClick = {
-                                if (CriticalProofManager.hasCameraPermission(context)) {
-                                    cameraLauncher.launch(null)
-                                } else {
-                                    permissionLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF38BDF8),
-                                contentColor = Color(0xFF06131C)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = if (proofBitmap == null) "Capture Proof Photo" else "Retake Proof Photo",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Button(
+                                onClick = {
+                                    if (CriticalProofManager.hasCameraPermission(context)) {
+                                        launchPhotoCapture()
+                                    } else {
+                                        pendingCameraMode = PendingCameraMode.PHOTO
+                                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF38BDF8),
+                                    contentColor = Color(0xFF06131C)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                            ) {
+                                Text(
+                                    text = if (proofBitmap == null) "Capture Photo" else "Retake Photo",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (CriticalProofManager.hasCameraPermission(context)) {
+                                        launchVideoRecorder()
+                                    } else {
+                                        pendingCameraMode = PendingCameraMode.VIDEO
+                                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFA78BFA),
+                                    contentColor = Color(0xFF130926)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                            ) {
+                                Text(
+                                    text = if (proofVideoFile == null) "Record Video" else "Re-record Video",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
 
                         proofBitmap?.let { bmp ->
@@ -681,6 +858,44 @@ fun AlarmRingingScreen(
                                     .height(220.dp)
                                     .clip(RoundedCornerShape(16.dp))
                             )
+                        }
+
+                        proofVideoFile?.let { vid ->
+                            if (vid.exists()) {
+                                Surface(
+                                    color = Color(0xFF141024),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(14.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Proof Video Ready",
+                                                color = Color(0xFFA78BFA),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = vid.name,
+                                                color = Color(0xFFCBD5E1),
+                                                fontSize = 11.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            text = "MP4",
+                                            color = Color(0xFF34D399),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         Text(
@@ -730,13 +945,23 @@ fun AlarmRingingScreen(
             onClick = {
                 val finalGrade = if (task.priority == PriorityLevel.CRITICAL) selectedGrade else null
                 if (task.priority == PriorityLevel.CRITICAL) {
-                    proofBitmap?.let { bmp ->
-                        CriticalProofManager.saveStampedProof(
+                    val savedVideo = proofVideoFile?.let { vid ->
+                        CriticalProofManager.saveVideoProof(
                             context = context,
-                            rawBitmap = bmp,
+                            videoFile = vid,
                             task = task,
                             grade = finalGrade
                         )
+                    }
+                    if (savedVideo == null) {
+                        proofBitmap?.let { bmp ->
+                            CriticalProofManager.saveStampedProof(
+                                context = context,
+                                rawBitmap = bmp,
+                                task = task,
+                                grade = finalGrade
+                            )
+                        }
                     }
                 }
                 onCompleteAndStop(todos.toList(), finalGrade)

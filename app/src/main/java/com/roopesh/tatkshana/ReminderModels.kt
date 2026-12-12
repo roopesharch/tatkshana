@@ -1,12 +1,13 @@
 package com.roopesh.tatkshana
 
+import com.roopesh.tatkshana.reminder.ReminderLeadOption
 import java.util.UUID
 
 enum class PriorityLevel(val label: String, val dismissalRule: String) {
-    NORMAL("Normal", "Tap Dismiss"),
-    MEDIUM("Medium", "Complete Checklist + Tap Dismiss"),
-    HIGH("High", "Solve Challenge + Complete Checklist"),
-    CRITICAL("Critical (ASAP)", "Capture Photo Proof + Self-Grade Task")
+    ALARM("Alarm", "Tap Dismiss"),
+    REMINDER("Reminder", "Reminds based on your chosen pre-event schedule; turn off future reminders anytime"),
+    HIGH("High Alert", "Solve Challenge + Complete Checklist"),
+    CRITICAL("Critical Alert", "Capture Photo Proof + Self-Grade Task")
 }
 
 enum class ScheduleType(val label: String) {
@@ -25,8 +26,9 @@ data class ReminderTask(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val notes: String = "",
-    val priority: PriorityLevel = PriorityLevel.NORMAL,
+    val priority: PriorityLevel = PriorityLevel.ALARM,
     val scheduleType: ScheduleType = ScheduleType.ONE_TIME,
+    val reminderLeadOptionId: String = ReminderLeadOption.MORNING_9AM_30M_5M.id,
     val triggerTimeMillis: Long = System.currentTimeMillis() + 60_000L,
     val dateText: String = "2026-11-22",
     val timeText: String = "10:48 PM",
@@ -45,5 +47,6 @@ data class ReminderTask(
     val snoozeMinutes: Int = 5,
     val todos: List<TodoItem> = emptyList(),
     val isEnabled: Boolean = true,
-    val lastGrade: String? = null
+    val lastGrade: String? = null,
+    val futureRemindersDisabled: Boolean = false
 )

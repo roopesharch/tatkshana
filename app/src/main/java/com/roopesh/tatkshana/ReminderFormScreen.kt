@@ -73,9 +73,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.roopesh.tatkshana.reminder.ReminderLeadOption
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -206,7 +206,11 @@ fun ReminderFormScreen(
 
     var title by remember { mutableStateOf(existingTask?.title ?: "") }
     var notes by remember { mutableStateOf(existingTask?.notes ?: "") }
-    var selectedPriority by remember { mutableStateOf(existingTask?.priority ?: PriorityLevel.NORMAL) }
+    var selectedPriority by remember { mutableStateOf(existingTask?.priority ?: PriorityLevel.ALARM) }
+    var selectedReminderLeadOption by remember {
+        mutableStateOf(ReminderLeadOption.fromId(existingTask?.reminderLeadOptionId))
+    }
+    var reminderLeadDropdownExpanded by remember { mutableStateOf(false) }
     var priorityDropdownExpanded by remember { mutableStateOf(false) }
     val requestPriorityChange = rememberCriticalPriorityGate(
         currentPriority = selectedPriority,
@@ -660,6 +664,7 @@ fun ReminderFormScreen(
             notes = notes.trim(),
             priority = selectedPriority,
             scheduleType = selectedSchedule,
+            reminderLeadOptionId = selectedReminderLeadOption.id,
             triggerTimeMillis = targetMillis,
             intervalHours = stepHours,
             durationDays = daysCount,
@@ -680,7 +685,8 @@ fun ReminderFormScreen(
             snoozeMinutes = finalSnooze,
             todos = todoList.toList(),
             isEnabled = true,
-            lastGrade = existingTask?.lastGrade
+            lastGrade = existingTask?.lastGrade,
+            futureRemindersDisabled = false
         )
 
         val computedNext = AlarmScheduler.computeNextTriggerMillis(draft)
@@ -892,6 +898,75 @@ fun ReminderFormScreen(
                                     scheduleDropdownExpanded = false
                                 }
                             )
+                        }
+                    }
+                }
+
+                if (selectedPriority == PriorityLevel.REMINDER) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0F1623))
+                            .border(1.dp, Color(0xFF60A5FA).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "How many / when do you want reminders before the event?",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF60A5FA)
+                        )
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { reminderLeadDropdownExpanded = true },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = selectedReminderLeadOption.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFF8FAFC),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("▼", color = Color(0xFF60A5FA), fontSize = 11.sp)
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = reminderLeadDropdownExpanded,
+                                onDismissRequest = { reminderLeadDropdownExpanded = false },
+                                modifier = Modifier.background(Color(0xFF1A2234))
+                            ) {
+                                ReminderLeadOption.entries.forEachIndexed { index, opt ->
+                                    val chosen = selectedReminderLeadOption == opt
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${index + 1}. ${opt.title}",
+                                                color = if (chosen) Color(0xFF60A5FA) else Color(0xFFF8FAFC),
+                                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                                                fontSize = 12.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedReminderLeadOption = opt
+                                            reminderLeadDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

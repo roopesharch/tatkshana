@@ -35,10 +35,13 @@ object AlarmLifecycleController {
     const val ACTION_MUTE_SOUND_KEEP_VIBRATION = "com.roopesh.tatkshana.ACTION_MUTE_SOUND_KEEP_VIBRATION"
     const val EXTRA_TASK_ID = "TASK_ID"
 
-    fun launchRingingPopup(context: Context, taskId: String) {
+    fun launchRingingPopup(context: Context, taskId: String, leadLabel: String? = null) {
         val ringIntent = Intent(context, AlarmRingingActivity::class.java).apply {
             putExtra(EXTRA_TASK_ID, taskId)
             putExtra("TASK_ID", taskId)
+            if (!leadLabel.isNullOrBlank()) {
+                putExtra(AlarmScheduler.EXTRA_REMINDER_LEAD_LABEL, leadLabel)
+            }
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or

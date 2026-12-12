@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,10 +76,22 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.roopesh.tatkshana.calendar.AlarmCalendarScreen
+import com.roopesh.tatkshana.calendar.GoogleCalendarSync
+import com.roopesh.tatkshana.calendar.SyncedCalendarEvent
+import com.roopesh.tatkshana.reminder.ReminderLeadOption
+import com.roopesh.tatkshana.reminder.ReminderScheduleEngine
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+private enum class HomeTaskFilter(val label: String) {
+    TOTAL("Total"),
+    ACTIVE("Active"),
+    INACTIVE("Inactive"),
+    CRITICAL("Critical")
+}
 
 @Composable
 private fun BlueGearIcon(
@@ -129,6 +142,7 @@ fun TatkshanaApp() {
     val permissions = rememberAppPermissionsController()
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var selectedFilter by remember { mutableStateOf(HomeTaskFilter.TOTAL) }
 
     val tasks = remember {
         mutableStateListOf<ReminderTask>().apply {
@@ -151,6 +165,13 @@ fun TatkshanaApp() {
     fun refreshOverlayState() {
         permissions.refresh()
         hasOverlayPermission = Settings.canDrawOverlays(context)
+    }
+
+    fun syncCalendarIfEnabled() {
+        val cfg = GoogleCalendarSync.loadConfig(context)
+        if (cfg.syncEnabled && GoogleCalendarSync.hasCalendarPermission(context)) {
+            GoogleCalendarSync.syncEventsNow(context, cfg)
+        }
     }
 
     fun reloadTasksFromStorage() {
@@ -188,6 +209,7 @@ fun TatkshanaApp() {
 
     LaunchedEffect(Unit) {
         refreshOverlayState()
+        syncCalendarIfEnabled()
         reloadTasksFromStorage()
         checkAndRouteActiveRingingAlarm()
     }
@@ -196,6 +218,7 @@ fun TatkshanaApp() {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshOverlayState()
+                syncCalendarIfEnabled()
                 reloadTasksFromStorage()
                 checkAndRouteActiveRingingAlarm()
             }
@@ -212,9 +235,44 @@ fun TatkshanaApp() {
     }
 
     fun persistAndSync(updatedList: List<ReminderTask>) {
-        tasks.clear()
-        tasks.addAll(updatedList)
         TaskStorage.saveTasks(context, updatedList)
+        val cleanedList = TaskStorage.loadTasks(context)
+        tasks.clear()
+        tasks.addAll(cleanedList)
+    }
+
+    fun createReminderFromCalendarEvent(event: SyncedCalendarEvent) {
+        if (GoogleCalendarSync.isEventReminderIgnored(context, event.id)) {
+            Toast.makeText(
+                context,
+                "Reminders are turned off for \"${event.title}\"",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val builtTask = ReminderScheduleEngine.buildReminderFromCalendarEvent(
+            event = event,
+            existingTasks = tasks.toList()
+        )
+        val exists = tasks.any { it.id == builtTask.id }
+        val baseList = if (exists) {
+            tasks.map { if (it.id == builtTask.id) builtTask else it }
+        } else {
+            listOf(builtTask) + tasks
+        }
+        TaskStorage.saveTasks(context, baseList)
+        AlarmScheduler.scheduleTask(context, builtTask)
+        val syncedList = TaskStorage.loadTasks(context)
+        tasks.clear()
+        tasks.addAll(syncedList)
+
+        val leadSummary = ReminderLeadOption.fromId(builtTask.reminderLeadOptionId).shortSummary
+        Toast.makeText(
+            context,
+            "Reminder set for \"${builtTask.title}\" ($leadSummary)",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     DisposableEffect(context) {
@@ -298,6 +356,9 @@ fun TatkshanaApp() {
                 taskBeingEdited = null
                 initialTriggerMillisForNewTask = cal.timeInMillis
                 isFormOpen = true
+            },
+            onSetReminderForEvent = { syncedEvent ->
+                createReminderFromCalendarEvent(syncedEvent)
             }
         )
     } else if (isFormOpen) {
@@ -485,34 +546,59 @@ fun TatkshanaApp() {
                 }
 
                 val activeCount = tasks.count { it.isEnabled }
+                val inactiveCount = tasks.count { !it.isEnabled }
                 val criticalCount = tasks.count { it.priority == PriorityLevel.CRITICAL }
+
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     SummaryPill(
                         label = "Total",
                         value = tasks.size.toString(),
                         accent = Color(0xFF38BDF8),
+                        selected = selectedFilter == HomeTaskFilter.TOTAL,
+                        onClick = { selectedFilter = HomeTaskFilter.TOTAL },
                         modifier = Modifier.weight(1f)
                     )
                     SummaryPill(
                         label = "Active",
                         value = activeCount.toString(),
                         accent = Color(0xFF34D399),
+                        selected = selectedFilter == HomeTaskFilter.ACTIVE,
+                        onClick = { selectedFilter = HomeTaskFilter.ACTIVE },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryPill(
+                        label = "Inactive",
+                        value = inactiveCount.toString(),
+                        accent = Color(0xFF94A3B8),
+                        selected = selectedFilter == HomeTaskFilter.INACTIVE,
+                        onClick = { selectedFilter = HomeTaskFilter.INACTIVE },
                         modifier = Modifier.weight(1f)
                     )
                     SummaryPill(
                         label = "Critical",
                         value = criticalCount.toString(),
                         accent = Color(0xFFF87171),
+                        selected = selectedFilter == HomeTaskFilter.CRITICAL,
+                        onClick = { selectedFilter = HomeTaskFilter.CRITICAL },
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                if (tasks.isEmpty()) {
+                val filteredTasks = remember(tasks.toList(), selectedFilter) {
+                    when (selectedFilter) {
+                        HomeTaskFilter.TOTAL -> tasks.toList()
+                        HomeTaskFilter.ACTIVE -> tasks.filter { it.isEnabled }
+                        HomeTaskFilter.INACTIVE -> tasks.filter { !it.isEnabled }
+                        HomeTaskFilter.CRITICAL -> tasks.filter { it.priority == PriorityLevel.CRITICAL }
+                    }
+                }
+
+                if (filteredTasks.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -521,13 +607,22 @@ fun TatkshanaApp() {
                             TatkshanaBrandBadge(sizeDp = 56)
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "No reminders yet",
+                                text = when (selectedFilter) {
+                                    HomeTaskFilter.TOTAL -> "No reminders yet"
+                                    HomeTaskFilter.ACTIVE -> "No active reminders"
+                                    HomeTaskFilter.INACTIVE -> "No inactive reminders"
+                                    HomeTaskFilter.CRITICAL -> "No critical reminders"
+                                },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp,
                                 color = Color(0xFFF1F5F9)
                             )
                             Text(
-                                text = "Tap + New to set an alarm or hourly task",
+                                text = if (selectedFilter == HomeTaskFilter.TOTAL) {
+                                    "Tap + New to set an alarm or hourly task"
+                                } else {
+                                    "Tap Total to view all items or + New to add one"
+                                },
                                 fontSize = 12.sp,
                                 color = Color(0xFF94A3B8),
                                 modifier = Modifier.padding(top = 4.dp)
@@ -539,13 +634,16 @@ fun TatkshanaApp() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(tasks, key = { it.id }) { task ->
+                        items(filteredTasks, key = { it.id }) { task ->
                             ReminderCard(
                                 task = task,
                                 onToggleEnabled = { enabled ->
-                                    val updatedTask = task.copy(isEnabled = enabled)
+                                    val updatedTask = task.copy(
+                                        isEnabled = enabled,
+                                        futureRemindersDisabled = if (enabled) false else task.futureRemindersDisabled
+                                    )
                                     val updatedList = tasks.map { if (it.id == task.id) updatedTask else it }
                                     persistAndSync(updatedList)
                                     if (enabled) {
@@ -592,31 +690,52 @@ fun SummaryPill(
     label: String,
     value: String,
     accent: Color,
+    selected: Boolean = false,
+    onClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color(0xFF1A2234),
+        color = if (selected) accent.copy(alpha = 0.20f) else Color(0xFF1A2234),
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = label,
-                color = Color(0xFF94A3B8),
-                fontSize = 11.sp
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) accent else accent.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(12.dp)
             )
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+        ) {
             Text(
                 text = value,
                 color = accent,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 15.sp
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = label,
+                color = if (selected) Color(0xFFF8FAFC) else Color(0xFF94A3B8),
+                fontSize = 10.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
+
+private fun buildShortMessagePreview(rawNotes: String, maxChars: Int = 90): String {
+    val singleLine = rawNotes.replace("\r\n", " ").replace("\n", " ").trim()
+    if (singleLine.length <= maxChars) return singleLine
+    return singleLine.take(maxChars).trimEnd() + "…"
 }
 
 @Composable
@@ -631,10 +750,13 @@ fun ReminderCard(
     val priorityColor = priorityAccentColor(task.priority)
 
     val timeOnlyFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
+    val dateOnlyFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
     val formatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
-    var expandedWhenInactive by remember(task.id, task.isEnabled) { mutableStateOf(false) }
-    val showFullDetails = task.isEnabled || expandedWhenInactive
+    // Always starts in short form on click-toggle, regardless of active or inactive state
+    var isCardExpanded by remember(task.id) { mutableStateOf(false) }
+    // Long notes/meeting details only expand/reduce when the message box itself is clicked
+    var isMessageExpanded by remember(task.id) { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -649,14 +771,12 @@ fun ReminderCard(
                 if (task.isEnabled) Color(0xFF334155).copy(alpha = 0.55f) else Color(0xFF263248),
                 RoundedCornerShape(16.dp)
             )
-            .clickable(enabled = !task.isEnabled) {
-                expandedWhenInactive = !expandedWhenInactive
-            }
+            .clickable { isCardExpanded = !isCardExpanded }
     ) {
         Column(
             modifier = Modifier.padding(
                 horizontal = 14.dp,
-                vertical = if (task.isEnabled) 14.dp else 10.dp
+                vertical = if (isCardExpanded) 13.dp else 10.dp
             )
         ) {
             Row(
@@ -684,17 +804,19 @@ fun ReminderCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = task.title,
-                            fontSize = if (task.isEnabled) 17.sp else 15.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (task.isEnabled) Color(0xFFF8FAFC) else Color(0xFFCBD5E1),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = timeOnlyFormatter.format(Date(task.triggerTimeMillis)),
+                            text = "${dateOnlyFormatter.format(Date(task.triggerTimeMillis))} • ${timeOnlyFormatter.format(Date(task.triggerTimeMillis))}",
                             color = Color(0xFF38BDF8),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -702,7 +824,6 @@ fun ReminderCard(
                 Switch(
                     checked = task.isEnabled,
                     onCheckedChange = { enabled ->
-                        if (enabled) expandedWhenInactive = false
                         onToggleEnabled(enabled)
                     },
                     colors = SwitchDefaults.colors(
@@ -712,18 +833,21 @@ fun ReminderCard(
                 )
             }
 
-            if (!task.isEnabled && !expandedWhenInactive) {
+            if (!isCardExpanded) {
                 Text(
-                    text = "Tap to expand details",
+                    text = if (task.isEnabled) "Active • Tap to expand" else "Inactive • Tap to expand",
                     color = Color(0xFF64748B),
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 2.dp)
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 3.dp)
                 )
-            }
-
-            if (showFullDetails) {
+            } else {
+                val leadSummary = ReminderLeadOption.fromId(task.reminderLeadOptionId).shortSummary
                 val scheduleDescription = when (task.scheduleType) {
-                    ScheduleType.ONE_TIME -> "Once • ${formatter.format(Date(task.triggerTimeMillis))}"
+                    ScheduleType.ONE_TIME -> if (task.priority == PriorityLevel.REMINDER) {
+                        "Event ${formatter.format(Date(task.triggerTimeMillis))} • $leadSummary"
+                    } else {
+                        "Once • ${formatter.format(Date(task.triggerTimeMillis))}"
+                    }
                     ScheduleType.HOURLY_RANGE -> "Every ${task.intervalHours} hr(s) for ${task.durationDays} days • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
                     ScheduleType.RECURRING_DAYS -> "Every ${task.recurringDays.joinToString(", ")} • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
                 }
@@ -732,7 +856,7 @@ fun ReminderCard(
                     color = Color(0xFF38BDF8),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 6.dp)
+                    modifier = Modifier.padding(top = 8.dp)
                 )
 
                 Text(
@@ -750,6 +874,16 @@ fun ReminderCard(
                     modifier = Modifier.padding(top = 2.dp)
                 )
 
+                if (task.priority == PriorityLevel.REMINDER && task.futureRemindersDisabled) {
+                    Text(
+                        text = "Future reminders turned off for this event",
+                        color = Color(0xFFF87171),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
+
                 if (!task.lastGrade.isNullOrBlank()) {
                     Text(
                         text = "Last Grade: ${task.lastGrade}",
@@ -761,18 +895,37 @@ fun ReminderCard(
                 }
 
                 if (task.notes.isNotBlank()) {
+                    val isLongMessage = task.notes.length > 90 || task.notes.contains("\n")
                     Spacer(modifier = Modifier.height(8.dp))
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0F1623), RoundedCornerShape(10.dp))
-                            .padding(10.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0F1623))
+                            .border(1.dp, Color(0xFF233046), RoundedCornerShape(10.dp))
+                            .clickable(enabled = isLongMessage) {
+                                isMessageExpanded = !isMessageExpanded
+                            }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = task.notes,
+                            text = if (!isLongMessage || isMessageExpanded) {
+                                task.notes
+                            } else {
+                                buildShortMessagePreview(task.notes, maxChars = 90)
+                            },
                             color = Color(0xFFE2E8F0),
                             fontSize = 12.sp
                         )
+                        if (isLongMessage) {
+                            Text(
+                                text = if (isMessageExpanded) "▲ Show less" else "▼ Tap message to expand",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
@@ -840,8 +993,8 @@ fun ReminderCard(
 }
 
 fun priorityAccentColor(priority: PriorityLevel): Color = when (priority) {
-    PriorityLevel.NORMAL -> Color(0xFF34D399)
-    PriorityLevel.MEDIUM -> Color(0xFF38BDF8)
+    PriorityLevel.ALARM -> Color(0xFF34D399)
+    PriorityLevel.REMINDER -> Color(0xFF60A5FA)
     PriorityLevel.HIGH -> Color(0xFFFBBF24)
     PriorityLevel.CRITICAL -> Color(0xFFF87171)
 }

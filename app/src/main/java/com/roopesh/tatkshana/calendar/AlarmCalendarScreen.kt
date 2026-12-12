@@ -1,4 +1,4 @@
-package com.roopesh.tatkshana
+package com.roopesh.tatkshana.calendar
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.roopesh.tatkshana.PriorityLevel
+import com.roopesh.tatkshana.ReminderTask
+import com.roopesh.tatkshana.ScheduleType
+import com.roopesh.tatkshana.TatkshanaBrandBadge
+import com.roopesh.tatkshana.reminder.ReminderScheduleEngine
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -94,13 +103,18 @@ private sealed interface CalendarDayItem {
 
     data class ExternalEventItem(
         val event: SyncedCalendarEvent,
+        val reminderIgnored: Boolean,
         override val timeText: String
     ) : CalendarDayItem {
         override val id: String = event.id
-        override val accentColor: Color = when (event.itemKind) {
-            SyncedItemKind.MEETING -> Color(0xFFA78BFA)
-            SyncedItemKind.CALL -> Color(0xFF22D3EE)
-            SyncedItemKind.EVENT -> Color(0xFFC084FC)
+        override val accentColor: Color = if (reminderIgnored) {
+            Color(0xFF64748B)
+        } else {
+            when (event.itemKind) {
+                SyncedItemKind.MEETING -> Color(0xFFA78BFA)
+                SyncedItemKind.CALL -> Color(0xFF22D3EE)
+                SyncedItemKind.EVENT -> Color(0xFFC084FC)
+            }
         }
         override val title: String = event.title
         override val subtitleText: String = buildString {
@@ -110,6 +124,9 @@ private sealed interface CalendarDayItem {
             }
             if (event.accountName.isNotBlank()) {
                 append(" • ${event.accountName}")
+            }
+            if (reminderIgnored) {
+                append(" • Reminders Off")
             }
         }
     }
@@ -131,8 +148,8 @@ private fun formatDayKeyReadable(dayKey: Long): String {
 }
 
 private fun priorityDotColor(priority: PriorityLevel): Color = when (priority) {
-    PriorityLevel.NORMAL -> Color(0xFF34D399)
-    PriorityLevel.MEDIUM -> Color(0xFF38BDF8)
+    PriorityLevel.ALARM -> Color(0xFF34D399)
+    PriorityLevel.REMINDER -> Color(0xFF60A5FA)
     PriorityLevel.HIGH -> Color(0xFFFBBF24)
     PriorityLevel.CRITICAL -> Color(0xFFF87171)
 }
@@ -291,9 +308,11 @@ fun AlarmCalendarScreen(
     tasks: List<ReminderTask>,
     onBack: () -> Unit,
     onEditTask: (ReminderTask) -> Unit,
-    onCreateForDate: (Long) -> Unit
+    onCreateForDate: (Long) -> Unit,
+    onSetReminderForEvent: (SyncedCalendarEvent) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val todayCal = remember { Calendar.getInstance() }
     val todayYear = todayCal.get(Calendar.YEAR)
     val todayMonth = todayCal.get(Calendar.MONTH)
@@ -304,26 +323,36 @@ fun AlarmCalendarScreen(
     var displayMonth by remember { mutableIntStateOf(todayMonth) }
     var eventFilter by remember { mutableStateOf(CalendarEventFilter.ALL) }
     var selectedDayKeyForPopup by remember { mutableStateOf<Long?>(null) }
+    var ignoredEventIds by remember {
+        mutableStateOf(GoogleCalendarSync.loadConfig(context).ignoredEventIds)
+    }
 
     var syncedEvents by remember {
-        mutableStateOf(
-            GoogleCalendarSync.loadCachedEvents(context).let { cached ->
-                if (cached.isEmpty() && GoogleCalendarSync.loadConfig(context).syncEnabled) {
-                    GoogleCalendarSync.syncEventsNow(context)
-                } else {
-                    cached
-                }
-            }
-        )
+        mutableStateOf(GoogleCalendarSync.loadCachedEvents(context))
+    }
+
+    fun refreshSyncState() {
+        val cfg = GoogleCalendarSync.loadConfig(context)
+        ignoredEventIds = cfg.ignoredEventIds
+        syncedEvents = if (cfg.syncEnabled) {
+            GoogleCalendarSync.syncEventsNow(context, cfg)
+        } else {
+            GoogleCalendarSync.loadCachedEvents(context)
+        }
     }
 
     LaunchedEffect(context) {
-        val cfg = GoogleCalendarSync.loadConfig(context)
-        if (cfg.syncEnabled) {
-            syncedEvents = GoogleCalendarSync.syncEventsNow(context, cfg)
-        } else {
-            syncedEvents = GoogleCalendarSync.loadCachedEvents(context)
+        refreshSyncState()
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshSyncState()
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val monthTitle = remember(displayYear, displayMonth) {
@@ -355,7 +384,7 @@ fun AlarmCalendarScreen(
         }
     }
 
-    val itemsByDayKey = remember(tasks, syncedEvents, eventFilter, daySlots) {
+    val itemsByDayKey = remember(tasks, syncedEvents, ignoredEventIds, eventFilter, daySlots) {
         val map = mutableMapOf<Long, List<CalendarDayItem>>()
         daySlots.forEach { slot ->
             val key = slot.dayKey
@@ -385,6 +414,7 @@ fun AlarmCalendarScreen(
                         add(
                             CalendarDayItem.ExternalEventItem(
                                 event = ev,
+                                reminderIgnored = ev.id in ignoredEventIds,
                                 timeText = eventDisplayTime(ev)
                             )
                         )
@@ -422,7 +452,7 @@ fun AlarmCalendarScreen(
                                 fontSize = 18.sp
                             )
                             Text(
-                                text = "Tap any day to view reminders, meetings & calls",
+                                text = "Tap any day to view or set reminders for events",
                                 fontSize = 11.sp,
                                 color = Color(0xFF94A3B8)
                             )
@@ -440,6 +470,14 @@ fun AlarmCalendarScreen(
                     }
                 },
                 actions = {
+                    TextButton(onClick = { refreshSyncState() }) {
+                        Text(
+                            text = "Sync",
+                            color = Color(0xFF34D399),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
                     TextButton(
                         onClick = {
                             displayYear = todayYear
@@ -706,8 +744,8 @@ fun AlarmCalendarScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LegendDot(color = Color(0xFF34D399), label = "Normal")
-                    LegendDot(color = Color(0xFF38BDF8), label = "Med")
+                    LegendDot(color = Color(0xFF34D399), label = "Alarm")
+                    LegendDot(color = Color(0xFF60A5FA), label = "Rem")
                     LegendDot(color = Color(0xFFFBBF24), label = "High")
                     LegendDot(color = Color(0xFFF87171), label = "Crit")
                     LegendDot(color = Color(0xFFA78BFA), label = "Mtg/Ev")
@@ -719,6 +757,11 @@ fun AlarmCalendarScreen(
     val popupKey = selectedDayKeyForPopup
     if (popupKey != null) {
         val dayEntries = itemsByDayKey[popupKey].orEmpty()
+        val eligibleEventsOnDay = dayEntries
+            .filterIsInstance<CalendarDayItem.ExternalEventItem>()
+            .filterNot { it.reminderIgnored }
+            .map { it.event }
+
         Dialog(onDismissRequest = { selectedDayKeyForPopup = null }) {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -764,6 +807,24 @@ fun AlarmCalendarScreen(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    if (eligibleEventsOnDay.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                eligibleEventsOnDay.forEach { ev -> onSetReminderForEvent(ev) }
+                                selectedDayKeyForPopup = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Set Reminders for ${eligibleEventsOnDay.size} Active Calendar Item(s)",
+                                color = Color(0xFF60A5FA),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -917,7 +978,9 @@ fun AlarmCalendarScreen(
 
                                     is CalendarDayItem.ExternalEventItem -> {
                                         val ev = entry.event
+                                        val isIgnored = entry.reminderIgnored
                                         val accent = entry.accentColor
+                                        val autoLead = ReminderScheduleEngine.defaultLeadOptionForEvent(ev.startMillis)
                                         Card(
                                             shape = RoundedCornerShape(14.dp),
                                             colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2234)),
@@ -960,7 +1023,13 @@ fun AlarmCalendarScreen(
                                                         shape = RoundedCornerShape(8.dp)
                                                     ) {
                                                         Text(
-                                                            text = if (ev.meetingHint.isNotBlank()) ev.meetingHint else ev.itemKind.label,
+                                                            text = if (isIgnored) {
+                                                                "Reminders Off"
+                                                            } else if (ev.meetingHint.isNotBlank()) {
+                                                                ev.meetingHint
+                                                            } else {
+                                                                ev.itemKind.label
+                                                            },
                                                             color = accent,
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold,
@@ -976,6 +1045,17 @@ fun AlarmCalendarScreen(
                                                     color = accent,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
+                                                )
+
+                                                Text(
+                                                    text = if (isIgnored) {
+                                                        "Ignored for reminders (kept visible in calendar)"
+                                                    } else {
+                                                        "Auto Schedule: ${autoLead.shortSummary}"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (isIgnored) Color(0xFF94A3B8) else Color(0xFF60A5FA)
                                                 )
 
                                                 if (ev.location.isNotBlank()) {
@@ -996,6 +1076,52 @@ fun AlarmCalendarScreen(
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                }
+
+                                                Row(
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            val nextCfg = GoogleCalendarSync.setEventReminderIgnored(
+                                                                context = context,
+                                                                eventId = ev.id,
+                                                                ignored = !isIgnored
+                                                            )
+                                                            ignoredEventIds = nextCfg.ignoredEventIds
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (isIgnored) "Allow Reminders" else "Ignore Reminders",
+                                                            color = if (isIgnored) Color(0xFF34D399) else Color(0xFFFBBF24),
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+
+                                                    if (!isIgnored) {
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Button(
+                                                            onClick = {
+                                                                selectedDayKeyForPopup = null
+                                                                onSetReminderForEvent(ev)
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = Color(0xFF60A5FA),
+                                                                contentColor = Color(0xFF06131C)
+                                                            ),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Set Reminder",
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                fontSize = 11.sp
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
