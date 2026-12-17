@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +29,19 @@ private val TatkshanaDarkScheme = darkColorScheme(
     onSurface = Color(0xFFF1F5F9),
     surfaceVariant = Color(0xFF1A2234),
     onSurfaceVariant = Color(0xFF94A3B8)
+)
+
+private val TatkshanaLightScheme = lightColorScheme(
+    primary = Color(0xFF0284C7),
+    onPrimary = Color(0xFFFFFFFF),
+    secondary = Color(0xFFD97706),
+    onSecondary = Color(0xFFFFFFFF),
+    background = Color(0xFFF4F7FB),
+    onBackground = Color(0xFF0F172A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFF1F5F9),
+    onSurfaceVariant = Color(0xFF475569)
 )
 
 object AlarmLifecycleController {
@@ -158,8 +172,9 @@ object AlarmLifecycleController {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val initialMode = ThemeStorage.loadThemeMode(this)
         setContent {
-            TatkshanaTheme {
+            TatkshanaTheme(themeMode = initialMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -181,9 +196,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun TatkshanaTheme(content: @Composable () -> Unit) {
+fun TatkshanaTheme(
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    content: @Composable () -> Unit
+) {
+    val scheme = when (themeMode) {
+        AppThemeMode.LIGHT -> TatkshanaLightScheme
+        AppThemeMode.DARK, AppThemeMode.COLORFUL -> TatkshanaDarkScheme
+    }
     MaterialTheme(
-        colorScheme = TatkshanaDarkScheme,
+        colorScheme = scheme,
         content = content
     )
 }

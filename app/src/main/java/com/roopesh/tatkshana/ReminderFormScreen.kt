@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,19 +115,300 @@ enum class RecurringPatternMode(val label: String, val hint: String) {
     )
 }
 
+private data class ReminderLeadUiMeta(
+    val headline: String,
+    val badges: List<String>
+)
+
+private fun reminderLeadUiMeta(option: ReminderLeadOption): ReminderLeadUiMeta {
+    return when (option) {
+        ReminderLeadOption.MORNING_9AM_30M_5M -> ReminderLeadUiMeta(
+            headline = "Morning + Final Countdown",
+            badges = listOf("9:00 AM", "30m before", "5m before")
+        )
+        ReminderLeadOption.ONE_HOUR_AND_5M -> ReminderLeadUiMeta(
+            headline = "Short Pre-Event Heads-Up",
+            badges = listOf("1h before", "5m before")
+        )
+        ReminderLeadOption.TWENTY_FOUR_HOURS_BEFORE -> ReminderLeadUiMeta(
+            headline = "Day-Before Notice",
+            badges = listOf("24h before")
+        )
+        ReminderLeadOption.ONE_WEEK_BEFORE -> ReminderLeadUiMeta(
+            headline = "Week-Ahead Notice",
+            badges = listOf("1 week before")
+        )
+        ReminderLeadOption.ALL_OF_IT -> ReminderLeadUiMeta(
+            headline = "Full Alert Sequence",
+            badges = listOf("1 wk", "24h", "9:00 AM", "1h", "30m", "5m before")
+        )
+        ReminderLeadOption.MEETING_AUTO_SCHEDULE -> ReminderLeadUiMeta(
+            headline = "Meeting Prep Schedule",
+            badges = listOf("24h notif", "12h", "1h", "5m before")
+        )
+        ReminderLeadOption.EVENT_AUTO_SCHEDULE -> ReminderLeadUiMeta(
+            headline = "Event Prep Schedule",
+            badges = listOf("12h notif", "1h", "5m before")
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReminderLeadSelectorCard(
+    selectedOption: ReminderLeadOption,
+    palette: TatkshanaPalette,
+    onSelect: (ReminderLeadOption) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedMeta = remember(selectedOption) { reminderLeadUiMeta(selectedOption) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.subtleBoxBg)
+            .border(1.dp, palette.borderColor, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "BEFORE-EVENT ALERTS",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.accentPrimary,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Choose how you get notified beforehand",
+                    fontSize = 11.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                color = palette.elevatedSurfaceBg,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(1.dp, palette.accentPrimary.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            ) {
+                Text(
+                    text = selectedOption.shortSummary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accentPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Surface(
+            color = palette.cardBg,
+            shape = RoundedCornerShape(11.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .border(1.dp, palette.accentPrimary.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                .clickable { expanded = !expanded }
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(11.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(palette.accentPrimary)
+                        )
+                        Text(
+                            text = selectedMeta.headline,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (expanded) "Done ▲" else "Change ▼",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentPrimary,
+                        softWrap = false
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    selectedMeta.badges.forEach { badge ->
+                        Surface(
+                            color = palette.chipUnselectedBg,
+                            shape = RoundedCornerShape(7.dp),
+                            modifier = Modifier.border(1.dp, palette.borderSubtleColor, RoundedCornerShape(7.dp))
+                        ) {
+                            Text(
+                                text = badge,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (expanded) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ReminderLeadOption.entries.forEach { option ->
+                    val isSelected = option == selectedOption
+                    val meta = reminderLeadUiMeta(option)
+                    Surface(
+                        color = if (isSelected) palette.accentPrimary.copy(alpha = 0.14f) else palette.cardBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) palette.accentPrimary else palette.borderSubtleColor,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                onSelect(option)
+                                expanded = false
+                            }
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                1.5.dp,
+                                                if (isSelected) palette.accentPrimary else palette.textMuted,
+                                                CircleShape
+                                            )
+                                    ) {
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(palette.accentPrimary)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = meta.headline,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) palette.accentPrimary else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelected) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "ACTIVE",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = palette.accentPositive,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(start = 22.dp)
+                            ) {
+                                meta.badges.forEach { badge ->
+                                    Surface(
+                                        color = palette.subtleBoxBg,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = badge,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.textSecondary,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun FormSectionCard(
     title: String,
     accent: Color,
+    palette: TatkshanaPalette = rememberTatkshanaPalette(ThemeStorage.loadThemeMode(LocalContext.current)),
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
+        colors = CardDefaults.cardColors(containerColor = palette.cardBg),
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFF28354D), RoundedCornerShape(14.dp))
+            .border(1.dp, palette.borderColor, RoundedCornerShape(14.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
@@ -189,12 +472,25 @@ private fun sanitizePositiveIntInput(raw: String, maxDigits: Int = 4): String {
     return raw.filter { it.isDigit() }.take(maxDigits)
 }
 
+private fun startOfDayMillis(year: Int, monthZeroBased: Int, dayOfMonth: Int): Long {
+    return Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, monthZeroBased)
+        set(Calendar.DAY_OF_MONTH, dayOfMonth)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReminderFormScreen(
     existingTask: ReminderTask?,
     initialTriggerMillis: Long? = null,
     allTasks: List<ReminderTask> = emptyList(),
+    palette: TatkshanaPalette = rememberTatkshanaPalette(ThemeStorage.loadThemeMode(LocalContext.current)),
     onBack: () -> Unit,
     onSave: (ReminderTask) -> Unit
 ) {
@@ -210,20 +506,35 @@ fun ReminderFormScreen(
     var selectedReminderLeadOption by remember {
         mutableStateOf(ReminderLeadOption.fromId(existingTask?.reminderLeadOptionId))
     }
-    var reminderLeadDropdownExpanded by remember { mutableStateOf(false) }
     var priorityDropdownExpanded by remember { mutableStateOf(false) }
+
+    val initialRawSchedule = existingTask?.scheduleType ?: ScheduleType.ONE_TIME
+    var selectedSchedule by remember {
+        mutableStateOf(
+            if (selectedPriority == PriorityLevel.REMINDER) ScheduleType.ONE_TIME else initialRawSchedule
+        )
+    }
+    var scheduleDropdownExpanded by remember { mutableStateOf(false) }
+
     val requestPriorityChange = rememberCriticalPriorityGate(
         currentPriority = selectedPriority,
         onPriorityAccepted = { accepted ->
             selectedPriority = accepted
+            if (accepted == PriorityLevel.REMINDER) {
+                selectedSchedule = ScheduleType.ONE_TIME
+                scheduleDropdownExpanded = false
+            }
         },
         onCameraDeniedMessage = { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     )
 
-    var selectedSchedule by remember { mutableStateOf(existingTask?.scheduleType ?: ScheduleType.ONE_TIME) }
-    var scheduleDropdownExpanded by remember { mutableStateOf(false) }
+    val effectiveSchedule = if (selectedPriority == PriorityLevel.REMINDER) {
+        ScheduleType.ONE_TIME
+    } else {
+        selectedSchedule
+    }
 
     var recurringPatternMode by remember { mutableStateOf(RecurringPatternMode.WEEKDAY_PRESETS) }
     var patternDropdownExpanded by remember { mutableStateOf(false) }
@@ -480,13 +791,107 @@ fun ReminderFormScreen(
             return
         }
 
+        val activeSchedule = if (selectedPriority == PriorityLevel.REMINDER) {
+            ScheduleType.ONE_TIME
+        } else {
+            selectedSchedule
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val currentCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val todayStartMillis = startOfDayMillis(
+            currentCal.get(Calendar.YEAR),
+            currentCal.get(Calendar.MONTH),
+            currentCal.get(Calendar.DAY_OF_MONTH)
+        )
+
         val stepHours = intervalHours.toIntOrNull()?.coerceIn(1, 12) ?: 1
         intervalHours = stepHours.toString()
         val safeFromHour = fromHour.coerceIn(0, 23)
         val safeToHour = toHour.coerceIn(0, 23)
 
+        if (activeSchedule == ScheduleType.ONE_TIME) {
+            val pickedDayStart = startOfDayMillis(pickedYear, pickedMonth, pickedDay)
+            val chosenCal = Calendar.getInstance().apply {
+                set(pickedYear, pickedMonth, pickedDay, pickedHour, pickedMinute, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (pickedDayStart < todayStartMillis) {
+                Toast.makeText(
+                    context,
+                    "Can't set one for a past date",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            if (chosenCal.timeInMillis <= nowMillis) {
+                Toast.makeText(
+                    context,
+                    "Can't set one for a past time",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+        } else if (activeSchedule == ScheduleType.HOURLY_RANGE) {
+            when (hourlyPeriod) {
+                HourlyPeriodOption.SPECIFIC_DAY -> {
+                    val pickedDayStart = startOfDayMillis(pickedYear, pickedMonth, pickedDay)
+                    if (pickedDayStart < todayStartMillis) {
+                        Toast.makeText(
+                            context,
+                            "Can't set one for a past date",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return
+                    }
+                }
+                HourlyPeriodOption.SPECIFIED_DAYS -> {
+                    if (hourlyUseStartDate) {
+                        val pickedDayStart = startOfDayMillis(pickedYear, pickedMonth, pickedDay)
+                        if (pickedDayStart < todayStartMillis) {
+                            Toast.makeText(
+                                context,
+                                "Can't set one for a past date",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return
+                        }
+                    }
+                }
+                HourlyPeriodOption.FULL_MONTH -> {
+                    val monthEndCal = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, selectedYearValue)
+                        set(Calendar.MONTH, selectedMonthIdx)
+                        set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                        set(Calendar.HOUR_OF_DAY, 23)
+                        set(Calendar.MINUTE, 59)
+                        set(Calendar.SECOND, 59)
+                        set(Calendar.MILLISECOND, 999)
+                    }
+                    if (monthEndCal.timeInMillis < nowMillis) {
+                        Toast.makeText(
+                            context,
+                            "Can't set one for a past date",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return
+                    }
+                }
+                HourlyPeriodOption.FULL_YEAR -> {
+                    if (selectedYearValue < currentCal.get(Calendar.YEAR)) {
+                        Toast.makeText(
+                            context,
+                            "Can't set one for a past date",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return
+                    }
+                }
+            }
+        }
+
         val cal = Calendar.getInstance().apply {
-            when (selectedSchedule) {
+            when (activeSchedule) {
                 ScheduleType.ONE_TIME -> {
                     set(pickedYear, pickedMonth, pickedDay, pickedHour, pickedMinute, 0)
                 }
@@ -566,17 +971,9 @@ fun ReminderFormScreen(
             set(Calendar.MILLISECOND, 0)
         }
 
-        val targetMillis = if (selectedSchedule == ScheduleType.ONE_TIME) {
-            if (cal.timeInMillis <= System.currentTimeMillis()) {
-                System.currentTimeMillis() + 15_000L
-            } else {
-                cal.timeInMillis
-            }
-        } else {
-            cal.timeInMillis
-        }
+        val targetMillis = cal.timeInMillis
 
-        val endMillis = when (selectedSchedule) {
+        val endMillis = when (activeSchedule) {
             ScheduleType.ONE_TIME -> targetMillis
             ScheduleType.HOURLY_RANGE -> when (hourlyPeriod) {
                 HourlyPeriodOption.SPECIFIC_DAY -> {
@@ -663,7 +1060,7 @@ fun ReminderFormScreen(
             title = cleanTitle,
             notes = notes.trim(),
             priority = selectedPriority,
-            scheduleType = selectedSchedule,
+            scheduleType = activeSchedule,
             reminderLeadOptionId = selectedReminderLeadOption.id,
             triggerTimeMillis = targetMillis,
             intervalHours = stepHours,
@@ -671,13 +1068,13 @@ fun ReminderFormScreen(
             endDateMillis = endMillis,
             activeStartHour = safeFromHour,
             activeEndHour = safeToHour,
-            recurringDays = if (selectedSchedule == ScheduleType.HOURLY_RANGE) {
+            recurringDays = if (activeSchedule == ScheduleType.HOURLY_RANGE) {
                 effectiveDaysForHourly
             } else {
                 effectiveRecurringDays
             },
-            hourOfDay = if (selectedSchedule == ScheduleType.HOURLY_RANGE) safeFromHour else pickedHour,
-            minuteOfHour = if (selectedSchedule == ScheduleType.HOURLY_RANGE) 0 else pickedMinute,
+            hourOfDay = if (activeSchedule == ScheduleType.HOURLY_RANGE) safeFromHour else pickedHour,
+            minuteOfHour = if (activeSchedule == ScheduleType.HOURLY_RANGE) 0 else pickedMinute,
             ringtoneSource = ringtoneSource,
             bundledResName = selectedBundledRes,
             audioUri = audioUri,
@@ -691,7 +1088,7 @@ fun ReminderFormScreen(
 
         val computedNext = AlarmScheduler.computeNextTriggerMillis(draft)
         val finalTask = draft.copy(
-            triggerTimeMillis = when (selectedSchedule) {
+            triggerTimeMillis = when (activeSchedule) {
                 ScheduleType.ONE_TIME -> targetMillis
                 else -> computedNext ?: targetMillis
             }
@@ -702,7 +1099,10 @@ fun ReminderFormScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF111827)),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = palette.topBarBg,
+                    titleContentColor = palette.textPrimary
+                ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TatkshanaBrandBadge(sizeDp = 28)
@@ -721,15 +1121,15 @@ fun ReminderFormScreen(
                             onBack()
                         }
                     ) {
-                        Text("←", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                        Text("←", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.accentPrimary)
                     }
                 },
                 actions = {
                     Button(
                         onClick = { submitForm() },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF38BDF8),
-                            contentColor = Color(0xFF06131C)
+                            containerColor = palette.accentPrimary,
+                            contentColor = palette.onAccentPrimary
                         ),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
@@ -742,13 +1142,13 @@ fun ReminderFormScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0B0F17))
+                .background(palette.screenGradientBrush())
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FormSectionCard(title = "REMINDER & PRIORITY", accent = Color(0xFFFBBF24)) {
+            FormSectionCard(title = "REMINDER & PRIORITY", accent = palette.accentSecondary, palette = palette) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -780,14 +1180,14 @@ fun ReminderFormScreen(
                                     text = selectedPriority.label,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = priorityAccentColor(selectedPriority),
+                                    color = priorityAccentColor(selectedPriority, palette),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "▼",
-                                    color = priorityAccentColor(selectedPriority),
+                                    color = priorityAccentColor(selectedPriority, palette),
                                     fontSize = 10.sp
                                 )
                             }
@@ -796,23 +1196,23 @@ fun ReminderFormScreen(
                         DropdownMenu(
                             expanded = priorityDropdownExpanded,
                             onDismissRequest = { priorityDropdownExpanded = false },
-                            modifier = Modifier.background(Color(0xFF1A2234))
+                            modifier = Modifier.background(palette.elevatedSurfaceBg)
                         ) {
                             PriorityLevel.entries.forEach { level ->
-                                val levelColor = priorityAccentColor(level)
+                                val levelColor = priorityAccentColor(level, palette)
                                 val isSelected = selectedPriority == level
                                 DropdownMenuItem(
                                     text = {
                                         Column {
                                             Text(
                                                 text = level.label,
-                                                color = if (isSelected) levelColor else Color(0xFFF8FAFC),
+                                                color = if (isSelected) levelColor else palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp
                                             )
                                             Text(
                                                 text = level.dismissalRule,
-                                                color = Color(0xFF94A3B8),
+                                                color = palette.textSecondary,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -832,146 +1232,102 @@ fun ReminderFormScreen(
                 Text(
                     text = "Stop: ${selectedPriority.dismissalRule}",
                     fontSize = 10.sp,
-                    color = Color(0xFF94A3B8),
+                    color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            FormSectionCard(title = "SCHEDULE & TIME", accent = Color(0xFF38BDF8)) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { scheduleDropdownExpanded = true },
+            FormSectionCard(title = "SCHEDULE & TIME", accent = palette.accentPrimary, palette = palette) {
+                if (selectedPriority == PriorityLevel.REMINDER) {
+                    Surface(
+                        color = palette.subtleBoxBg,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, palette.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Text(
+                            text = "Reminder is set for a specific date & time (use Alarm for every N hours or weekly repeats).",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { scheduleDropdownExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = scheduleOptionTitle(selectedSchedule),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFF8FAFC)
-                                )
-                                Text(
-                                    text = scheduleOptionSubtitle(selectedSchedule),
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = scheduleOptionTitle(effectiveSchedule),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = scheduleOptionSubtitle(effectiveSchedule),
+                                        fontSize = 11.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("▼", color = palette.accentPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = scheduleDropdownExpanded,
+                            onDismissRequest = { scheduleDropdownExpanded = false },
+                            modifier = Modifier.background(palette.elevatedSurfaceBg)
+                        ) {
+                            ScheduleType.entries.forEach { type ->
+                                val isSelected = effectiveSchedule == type
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = scheduleOptionTitle(type),
+                                                color = if (isSelected) palette.accentPrimary else palette.textPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = scheduleOptionSubtitle(type),
+                                                color = palette.textSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedSchedule = type
+                                        scheduleDropdownExpanded = false
+                                    }
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("▼", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = scheduleDropdownExpanded,
-                        onDismissRequest = { scheduleDropdownExpanded = false },
-                        modifier = Modifier.background(Color(0xFF1A2234))
-                    ) {
-                        ScheduleType.entries.forEach { type ->
-                            val isSelected = selectedSchedule == type
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = scheduleOptionTitle(type),
-                                            color = if (isSelected) Color(0xFF38BDF8) else Color(0xFFF8FAFC),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                        Text(
-                                            text = scheduleOptionSubtitle(type),
-                                            color = Color(0xFF94A3B8),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    selectedSchedule = type
-                                    scheduleDropdownExpanded = false
-                                }
-                            )
                         }
                     }
                 }
 
                 if (selectedPriority == PriorityLevel.REMINDER) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0F1623))
-                            .border(1.dp, Color(0xFF60A5FA).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = "How many / when do you want reminders before the event?",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF60A5FA)
-                        )
-
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
-                                onClick = { reminderLeadDropdownExpanded = true },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = selectedReminderLeadOption.title,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFF8FAFC),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("▼", color = Color(0xFF60A5FA), fontSize = 11.sp)
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = reminderLeadDropdownExpanded,
-                                onDismissRequest = { reminderLeadDropdownExpanded = false },
-                                modifier = Modifier.background(Color(0xFF1A2234))
-                            ) {
-                                ReminderLeadOption.entries.forEachIndexed { index, opt ->
-                                    val chosen = selectedReminderLeadOption == opt
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "${index + 1}. ${opt.title}",
-                                                color = if (chosen) Color(0xFF60A5FA) else Color(0xFFF8FAFC),
-                                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-                                                fontSize = 12.sp
-                                            )
-                                        },
-                                        onClick = {
-                                            selectedReminderLeadOption = opt
-                                            reminderLeadDropdownExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    ReminderLeadSelectorCard(
+                        selectedOption = selectedReminderLeadOption,
+                        palette = palette,
+                        onSelect = { selectedReminderLeadOption = it }
+                    )
                 }
 
-                if (selectedSchedule == ScheduleType.ONE_TIME) {
+                if (effectiveSchedule == ScheduleType.ONE_TIME) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -980,15 +1336,31 @@ fun ReminderFormScreen(
                         OutlinedButton(
                             onClick = { showTimePickerDialog = true },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(0.95f)
                         ) {
-                            Text(
-                                text = "Time: $formattedPickedTime",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                softWrap = false,
-                                maxLines = 1
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.Start,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "TIME",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = formattedPickedTime,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = palette.accentPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         OutlinedButton(
@@ -1006,21 +1378,38 @@ fun ReminderFormScreen(
                                 ).show()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1.05f)
                         ) {
-                            Text(
-                                text = "Date: $formattedPickedDate",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                softWrap = false,
-                                maxLines = 1
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.Start,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "DATE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = formattedPickedDate,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                } else if (selectedSchedule == ScheduleType.RECURRING_DAYS) {
+                } else if (effectiveSchedule == ScheduleType.RECURRING_DAYS) {
                     OutlinedButton(
                         onClick = { showTimePickerDialog = true },
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1032,14 +1421,15 @@ fun ReminderFormScreen(
                                 text = "Alarm Time: $formattedPickedTime",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFF8FAFC),
+                                color = palette.textPrimary,
                                 softWrap = false,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Tap to change",
                                 fontSize = 11.sp,
-                                color = Color(0xFF38BDF8),
+                                color = palette.accentPrimary,
                                 softWrap = false,
                                 maxLines = 1
                             )
@@ -1047,7 +1437,7 @@ fun ReminderFormScreen(
                     }
                 }
 
-                when (selectedSchedule) {
+                when (effectiveSchedule) {
                     ScheduleType.ONE_TIME -> Unit
 
                     ScheduleType.HOURLY_RANGE -> {
@@ -1081,9 +1471,10 @@ fun ReminderFormScreen(
                                         text = "From: ${formatHourLabel(fromHour)}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8),
+                                        color = palette.accentPrimary,
                                         softWrap = false,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
@@ -1097,9 +1488,10 @@ fun ReminderFormScreen(
                                         text = "To: ${formatHourLabel(toHour)}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8),
+                                        color = palette.accentPrimary,
                                         softWrap = false,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1121,23 +1513,23 @@ fun ReminderFormScreen(
                                             text = "Schedule Span: ${hourlyPeriod.label}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFF8FAFC)
+                                            color = palette.textPrimary
                                         )
                                         Text(
                                             text = hourlyPeriod.subtitle,
                                             fontSize = 11.sp,
-                                            color = Color(0xFF94A3B8)
+                                            color = palette.textSecondary
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("▼", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    Text("▼", color = palette.accentPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 }
                             }
 
                             DropdownMenu(
                                 expanded = hourlyPeriodDropdownExpanded,
                                 onDismissRequest = { hourlyPeriodDropdownExpanded = false },
-                                modifier = Modifier.background(Color(0xFF1A2234))
+                                modifier = Modifier.background(palette.elevatedSurfaceBg)
                             ) {
                                 HourlyPeriodOption.entries.forEach { period ->
                                     val isChosen = hourlyPeriod == period
@@ -1146,13 +1538,13 @@ fun ReminderFormScreen(
                                             Column {
                                                 Text(
                                                     text = period.label,
-                                                    color = if (isChosen) Color(0xFF38BDF8) else Color(0xFFF8FAFC),
+                                                    color = if (isChosen) palette.accentPrimary else palette.textPrimary,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.sp
                                                 )
                                                 Text(
                                                     text = period.subtitle,
-                                                    color = Color(0xFF94A3B8),
+                                                    color = palette.textSecondary,
                                                     fontSize = 11.sp
                                                 )
                                             }
@@ -1189,7 +1581,7 @@ fun ReminderFormScreen(
                                         text = "Pick Date: $formattedPickedDate",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8),
+                                        color = palette.accentPrimary,
                                         softWrap = false,
                                         maxLines = 1
                                     )
@@ -1225,7 +1617,7 @@ fun ReminderFormScreen(
                                         )
                                         Text(
                                             text = "Start from specific date",
-                                            color = Color(0xFFCBD5E1),
+                                            color = palette.textSecondary,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -1279,26 +1671,26 @@ fun ReminderFormScreen(
                                                     text = monthsOfYear[selectedMonthIdx],
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF38BDF8),
+                                                    color = palette.accentPrimary,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Text("▼", color = Color(0xFF38BDF8), fontSize = 11.sp)
+                                                Text("▼", color = palette.accentPrimary, fontSize = 11.sp)
                                             }
                                         }
 
                                         DropdownMenu(
                                             expanded = monthDropdownExpanded,
                                             onDismissRequest = { monthDropdownExpanded = false },
-                                            modifier = Modifier.background(Color(0xFF1A2234))
+                                            modifier = Modifier.background(palette.elevatedSurfaceBg)
                                         ) {
                                             monthsOfYear.forEachIndexed { idx, monthName ->
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(
                                                             text = monthName,
-                                                            color = if (idx == selectedMonthIdx) Color(0xFF38BDF8) else Color(0xFFF8FAFC),
+                                                            color = if (idx == selectedMonthIdx) palette.accentPrimary else palette.textPrimary,
                                                             fontWeight = if (idx == selectedMonthIdx) FontWeight.Bold else FontWeight.Normal,
                                                             fontSize = 12.sp
                                                         )
@@ -1327,25 +1719,25 @@ fun ReminderFormScreen(
                                                     text = "Year: $selectedYearValue",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFBBF24),
+                                                    color = palette.accentSecondary,
                                                     softWrap = false,
                                                     maxLines = 1
                                                 )
-                                                Text("▼", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                                                Text("▼", color = palette.accentSecondary, fontSize = 11.sp)
                                             }
                                         }
 
                                         DropdownMenu(
                                             expanded = yearDropdownExpanded,
                                             onDismissRequest = { yearDropdownExpanded = false },
-                                            modifier = Modifier.background(Color(0xFF1A2234))
+                                            modifier = Modifier.background(palette.elevatedSurfaceBg)
                                         ) {
                                             selectableYears.forEach { yr ->
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(
                                                             text = yr.toString(),
-                                                            color = if (yr == selectedYearValue) Color(0xFFFBBF24) else Color(0xFFF8FAFC),
+                                                            color = if (yr == selectedYearValue) palette.accentSecondary else palette.textPrimary,
                                                             fontWeight = if (yr == selectedYearValue) FontWeight.Bold else FontWeight.Normal,
                                                             fontSize = 12.sp
                                                         )
@@ -1377,25 +1769,25 @@ fun ReminderFormScreen(
                                                 text = "Full Year: $selectedYearValue",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFFBBF24),
+                                                color = palette.accentSecondary,
                                                 softWrap = false,
                                                 maxLines = 1
                                             )
-                                            Text("▼", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                                            Text("▼", color = palette.accentSecondary, fontSize = 11.sp)
                                         }
                                     }
 
                                     DropdownMenu(
                                         expanded = yearDropdownExpanded,
                                         onDismissRequest = { yearDropdownExpanded = false },
-                                        modifier = Modifier.background(Color(0xFF1A2234))
+                                        modifier = Modifier.background(palette.elevatedSurfaceBg)
                                     ) {
                                         selectableYears.forEach { yr ->
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = yr.toString(),
-                                                        color = if (yr == selectedYearValue) Color(0xFFFBBF24) else Color(0xFFF8FAFC),
+                                                        color = if (yr == selectedYearValue) palette.accentSecondary else palette.textPrimary,
                                                         fontWeight = if (yr == selectedYearValue) FontWeight.Bold else FontWeight.Normal,
                                                         fontSize = 12.sp
                                                     )
@@ -1421,15 +1813,15 @@ fun ReminderFormScreen(
                             HourlyPeriodOption.FULL_YEAR -> "throughout $selectedYearValue"
                         }
                         Surface(
-                            color = Color(0xFF0F1623),
+                            color = palette.subtleBoxBg,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, Color(0xFF233046), RoundedCornerShape(10.dp))
+                                .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
                         ) {
                             Text(
                                 text = "Rings every $stepVal hr(s) from ${formatHourLabel(fromHour)} to ${formatHourLabel(toHour)} $spanSummary",
-                                color = Color(0xFF38BDF8),
+                                color = palette.accentPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.padding(10.dp)
@@ -1503,23 +1895,23 @@ fun ReminderFormScreen(
                                             text = "Pattern Mode: ${recurringPatternMode.label}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFF8FAFC)
+                                            color = palette.textPrimary
                                         )
                                         Text(
                                             text = recurringPatternMode.hint,
                                             fontSize = 11.sp,
-                                            color = Color(0xFF94A3B8)
+                                            color = palette.textSecondary
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("▼", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    Text("▼", color = palette.accentPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 }
                             }
 
                             DropdownMenu(
                                 expanded = patternDropdownExpanded,
                                 onDismissRequest = { patternDropdownExpanded = false },
-                                modifier = Modifier.background(Color(0xFF1A2234))
+                                modifier = Modifier.background(palette.elevatedSurfaceBg)
                             ) {
                                 RecurringPatternMode.entries.forEach { mode ->
                                     val isChosen = recurringPatternMode == mode
@@ -1528,13 +1920,13 @@ fun ReminderFormScreen(
                                             Column {
                                                 Text(
                                                     text = mode.label,
-                                                    color = if (isChosen) Color(0xFF38BDF8) else Color(0xFFF8FAFC),
+                                                    color = if (isChosen) palette.accentPrimary else palette.textPrimary,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.sp
                                                 )
                                                 Text(
                                                     text = mode.hint,
-                                                    color = Color(0xFF94A3B8),
+                                                    color = palette.textSecondary,
                                                     fontSize = 11.sp
                                                 )
                                             }
@@ -1552,15 +1944,15 @@ fun ReminderFormScreen(
                             RecurringPatternMode.WEEKDAY_PRESETS -> {
                                 val summaryDays = if (selectedDays.isEmpty()) "Every Day" else selectedDays.joinToString(", ")
                                 Surface(
-                                    color = Color(0xFF0F1623),
+                                    color = palette.subtleBoxBg,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFF233046), RoundedCornerShape(10.dp))
+                                        .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
                                 ) {
                                     Text(
                                         text = "Rings at $formattedPickedTime on $summaryDays",
-                                        color = Color(0xFF38BDF8),
+                                        color = palette.accentPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.padding(10.dp)
@@ -1572,13 +1964,13 @@ fun ReminderFormScreen(
                                 Button(
                                     onClick = { showRandomCalendarDialog = true },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF1E293B),
-                                        contentColor = Color(0xFF38BDF8)
+                                        containerColor = palette.subtleBoxBg,
+                                        contentColor = palette.accentPrimary
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                        .border(1.dp, palette.accentPrimary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                 ) {
                                     Text(
                                         text = if (randomCalendarKeys.isEmpty()) {
@@ -1592,11 +1984,11 @@ fun ReminderFormScreen(
                                 }
 
                                 Surface(
-                                    color = Color(0xFF0F1623),
+                                    color = palette.subtleBoxBg,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFF233046), RoundedCornerShape(10.dp))
+                                        .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
                                 ) {
                                     val infoText = if (randomCalendarKeys.isEmpty()) {
                                         "Tap the calendar button above to pick random or custom dates at $formattedPickedTime"
@@ -1605,7 +1997,7 @@ fun ReminderFormScreen(
                                     }
                                     Text(
                                         text = infoText,
-                                        color = Color(0xFF34D399),
+                                        color = palette.accentPositive,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.padding(10.dp)
@@ -1616,10 +2008,10 @@ fun ReminderFormScreen(
                             RecurringPatternMode.YEAR_MONTHLY_DAYS -> {
                                 Card(
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1623)),
+                                    colors = CardDefaults.cardColors(containerColor = palette.subtleBoxBg),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFF233046), RoundedCornerShape(12.dp))
+                                        .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(12.dp))
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(10.dp),
@@ -1632,7 +2024,7 @@ fun ReminderFormScreen(
                                         ) {
                                             Text(
                                                 text = "Select Days per Month",
-                                                color = Color(0xFFF8FAFC),
+                                                color = palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp
                                             )
@@ -1645,7 +2037,7 @@ fun ReminderFormScreen(
                                                 ) {
                                                     Text(
                                                         text = "Year: $selectedYearValue ▼",
-                                                        color = Color(0xFFFBBF24),
+                                                        color = palette.accentSecondary,
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 11.sp,
                                                         softWrap = false
@@ -1654,14 +2046,14 @@ fun ReminderFormScreen(
                                                 DropdownMenu(
                                                     expanded = yearDropdownExpanded,
                                                     onDismissRequest = { yearDropdownExpanded = false },
-                                                    modifier = Modifier.background(Color(0xFF1A2234))
+                                                    modifier = Modifier.background(palette.elevatedSurfaceBg)
                                                 ) {
                                                     selectableYears.forEach { yr ->
                                                         DropdownMenuItem(
                                                             text = {
                                                                 Text(
                                                                     text = yr.toString(),
-                                                                    color = if (yr == selectedYearValue) Color(0xFFFBBF24) else Color(0xFFF8FAFC),
+                                                                    color = if (yr == selectedYearValue) palette.accentSecondary else palette.textPrimary,
                                                                     fontSize = 12.sp
                                                                 )
                                                             },
@@ -1717,11 +2109,11 @@ fun ReminderFormScreen(
                                                         .aspectRatio(1.25f)
                                                         .clip(RoundedCornerShape(7.dp))
                                                         .background(
-                                                            if (checked) Color(0xFF38BDF8) else Color(0xFF162032)
+                                                            if (checked) palette.accentPrimary else palette.cardBg
                                                         )
                                                         .border(
                                                             1.dp,
-                                                            if (checked) Color(0xFF38BDF8) else Color(0xFF28354D),
+                                                            if (checked) palette.accentPrimary else palette.borderSubtleColor,
                                                             RoundedCornerShape(7.dp)
                                                         )
                                                         .clickable {
@@ -1737,7 +2129,7 @@ fun ReminderFormScreen(
                                                         text = dayNum.toString(),
                                                         fontSize = 11.sp,
                                                         fontWeight = if (checked) FontWeight.ExtraBold else FontWeight.Medium,
-                                                        color = if (checked) Color(0xFF06131C) else Color(0xFFE2E8F0)
+                                                        color = if (checked) palette.onAccentPrimary else palette.textPrimary
                                                     )
                                                 }
                                             }
@@ -1761,7 +2153,7 @@ fun ReminderFormScreen(
                                                 Text(
                                                     text = "Copy ${monthsShort[activePatternMonthIdx]} to All Months",
                                                     fontSize = 10.sp,
-                                                    color = Color(0xFF38BDF8),
+                                                    color = palette.accentPrimary,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     softWrap = false,
@@ -1781,7 +2173,7 @@ fun ReminderFormScreen(
                                                 Text(
                                                     text = "Clear Year",
                                                     fontSize = 10.sp,
-                                                    color = Color(0xFFF87171),
+                                                    color = palette.accentDanger,
                                                     fontWeight = FontWeight.Bold,
                                                     softWrap = false
                                                 )
@@ -1792,7 +2184,7 @@ fun ReminderFormScreen(
                                         val activeMonthsCount = (0..11).count { !monthDayPatternMap[it].isNullOrEmpty() }
                                         Text(
                                             text = "$selectedYearValue Pattern: $totalDaysAcrossYear day(s) across $activeMonthsCount month(s) at $formattedPickedTime",
-                                            color = Color(0xFF34D399),
+                                            color = palette.accentPositive,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium
                                         )
@@ -1804,7 +2196,7 @@ fun ReminderFormScreen(
                 }
             }
 
-            FormSectionCard(title = "SOUND & SNOOZE", accent = Color(0xFF34D399)) {
+            FormSectionCard(title = "SOUND & SNOOZE", accent = palette.accentPositive, palette = palette) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { soundDropdownExpanded = true },
@@ -1822,25 +2214,25 @@ fun ReminderFormScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp,
-                                color = if (isPreviewPlaying) Color(0xFF34D399) else Color(0xFFF8FAFC),
+                                color = if (isPreviewPlaying) palette.accentPositive else palette.textPrimary,
                                 fontWeight = if (isPreviewPlaying) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("▼", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("▼", color = palette.accentPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
 
                     DropdownMenu(
                         expanded = soundDropdownExpanded,
                         onDismissRequest = { soundDropdownExpanded = false },
-                        modifier = Modifier.background(Color(0xFF1A2234))
+                        modifier = Modifier.background(palette.elevatedSurfaceBg)
                     ) {
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = "Select from Device (MP3 / Audio)",
-                                    color = Color(0xFF38BDF8),
+                                    color = palette.accentPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                             },
@@ -1856,7 +2248,7 @@ fun ReminderFormScreen(
                                 text = {
                                     Text(
                                         text = track.displayName,
-                                        color = Color(0xFFF1F5F9)
+                                        color = palette.textPrimary
                                     )
                                 },
                                 onClick = {
@@ -1873,7 +2265,7 @@ fun ReminderFormScreen(
                             text = {
                                 Text(
                                     text = "System Default Alarm",
-                                    color = Color(0xFF94A3B8)
+                                    color = palette.textSecondary
                                 )
                             },
                             onClick = {
@@ -1890,7 +2282,7 @@ fun ReminderFormScreen(
                     Button(
                         onClick = { stopPreviewSound() },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFEF4444),
+                            containerColor = palette.accentDanger,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -1934,7 +2326,7 @@ fun ReminderFormScreen(
                 }
             }
 
-            FormSectionCard(title = "CHECKLIST & NOTES", accent = Color(0xFF38BDF8)) {
+            FormSectionCard(title = "CHECKLIST & NOTES", accent = palette.accentPrimary, palette = palette) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1964,9 +2356,9 @@ fun ReminderFormScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("• ${item.text}", color = Color(0xFFF1F5F9), fontSize = 12.sp)
+                        Text("• ${item.text}", color = palette.textPrimary, fontSize = 12.sp)
                         TextButton(onClick = { todoList.remove(item) }) {
-                            Text("Remove", color = Color(0xFFF87171), fontSize = 11.sp)
+                            Text("Remove", color = palette.accentDanger, fontSize = 11.sp)
                         }
                     }
                 }
@@ -1984,8 +2376,8 @@ fun ReminderFormScreen(
             Button(
                 onClick = { submitForm() },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF38BDF8),
-                    contentColor = Color(0xFF06131C)
+                    containerColor = palette.accentPrimary,
+                    contentColor = palette.onAccentPrimary
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier

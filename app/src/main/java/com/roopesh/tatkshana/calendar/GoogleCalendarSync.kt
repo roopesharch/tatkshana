@@ -3,13 +3,21 @@ package com.roopesh.tatkshana.calendar
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.roopesh.tatkshana.AlarmLifecycleController
+import com.roopesh.tatkshana.AlarmScheduler
+import com.roopesh.tatkshana.PriorityLevel
+import com.roopesh.tatkshana.ScheduleType
+import com.roopesh.tatkshana.TaskStorage
+import com.roopesh.tatkshana.reminder.ReminderScheduleEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.TimeZone
 
 enum class CalendarSyncMode(val label: String) {
     ALL_ACCOUNTS("All Accounts"),
@@ -47,13 +55,25 @@ data class SyncedCalendarEvent(
     val description: String = "",
     val meetingHint: String = "",
     val itemKind: SyncedItemKind = SyncedItemKind.EVENT
-)
+) {
+    val isMeetingItem: Boolean
+        get() = itemKind == SyncedItemKind.MEETING || meetingHint.isNotBlank()
+
+    val isBirthdayItem: Boolean
+        get() {
+            val combined = "$title $calendarName $description".lowercase()
+            return combined.contains("birthday") ||
+                    combined.contains("bday") ||
+                    combined.contains("b-day")
+        }
+}
 
 data class CalendarSyncConfig(
     val syncEnabled: Boolean = false,
     val syncMode: CalendarSyncMode = CalendarSyncMode.ALL_ACCOUNTS,
     val selectedAccountKeys: Set<String> = emptySet(),
     val ignoredEventIds: Set<String> = emptySet(),
+    val optedInEventIds: Set<String> = emptySet(),
     val lastSyncedMillis: Long = 0L
 )
 
@@ -64,6 +84,7 @@ object GoogleCalendarSync {
     private const val KEY_SYNC_MODE = "sync_mode"
     private const val KEY_SELECTED_KEYS = "selected_account_keys"
     private const val KEY_IGNORED_EVENT_IDS = "ignored_event_ids"
+    private const val KEY_OPTED_IN_EVENT_IDS = "opted_in_event_ids"
     private const val KEY_LAST_SYNCED = "last_synced_millis"
     private const val KEY_CACHED_EVENTS = "cached_events_json"
 
@@ -86,12 +107,14 @@ object GoogleCalendarSync {
         }
         val selected = prefs.getStringSet(KEY_SELECTED_KEYS, emptySet())?.toSet() ?: emptySet()
         val ignored = prefs.getStringSet(KEY_IGNORED_EVENT_IDS, emptySet())?.toSet() ?: emptySet()
+        val optedIn = prefs.getStringSet(KEY_OPTED_IN_EVENT_IDS, emptySet())?.toSet() ?: emptySet()
         val lastSynced = prefs.getLong(KEY_LAST_SYNCED, 0L)
         return CalendarSyncConfig(
             syncEnabled = enabled,
             syncMode = mode,
             selectedAccountKeys = selected,
             ignoredEventIds = ignored,
+            optedInEventIds = optedIn,
             lastSyncedMillis = lastSynced
         )
     }
@@ -103,24 +126,165 @@ object GoogleCalendarSync {
             .putString(KEY_SYNC_MODE, config.syncMode.name)
             .putStringSet(KEY_SELECTED_KEYS, config.selectedAccountKeys)
             .putStringSet(KEY_IGNORED_EVENT_IDS, config.ignoredEventIds)
+            .putStringSet(KEY_OPTED_IN_EVENT_IDS, config.optedInEventIds)
             .putLong(KEY_LAST_SYNCED, config.lastSyncedMillis)
             .apply()
     }
 
-    fun isEventReminderIgnored(context: Context, eventId: String): Boolean {
-        return eventId in loadConfig(context).ignoredEventIds
+    private fun notifyTasksUpdated(context: Context) {
+        context.sendBroadcast(
+            Intent(AlarmLifecycleController.ACTION_TASKS_UPDATED).setPackage(context.packageName)
+        )
     }
 
-    fun setEventReminderIgnored(context: Context, eventId: String, ignored: Boolean): CalendarSyncConfig {
-        val current = loadConfig(context)
-        val nextIgnored = if (ignored) {
-            current.ignoredEventIds + eventId
+    /**
+     * Non-meeting events (birthdays, trains, flights, general events) default to OFF
+     * unless the user explicitly toggles the reminder ON.
+     */
+    fun isEventReminderEnabled(
+        context: Context,
+        event: SyncedCalendarEvent,
+        config: CalendarSyncConfig = loadConfig(context)
+    ): Boolean {
+        if (event.id in config.ignoredEventIds) return false
+        if (event.id in config.optedInEventIds) return true
+        return event.isMeetingItem
+    }
+
+    fun isEventReminderIgnored(context: Context, eventId: String): Boolean {
+        val cfg = loadConfig(context)
+        val ev = loadCachedEvents(context).firstOrNull { it.id == eventId }
+        return if (ev != null) {
+            !isEventReminderEnabled(context, ev, cfg)
         } else {
-            current.ignoredEventIds - eventId
+            eventId in cfg.ignoredEventIds || eventId !in cfg.optedInEventIds
         }
-        val updated = current.copy(ignoredEventIds = nextIgnored)
+    }
+
+    fun setEventReminderActive(
+        context: Context,
+        eventId: String,
+        enabled: Boolean,
+        event: SyncedCalendarEvent? = null
+    ): CalendarSyncConfig {
+        val current = loadConfig(context)
+        val nextIgnored = if (enabled) {
+            current.ignoredEventIds - eventId
+        } else {
+            current.ignoredEventIds + eventId
+        }
+        val nextOptedIn = if (enabled) {
+            current.optedInEventIds + eventId
+        } else {
+            current.optedInEventIds - eventId
+        }
+        val updated = current.copy(
+            ignoredEventIds = nextIgnored,
+            optedInEventIds = nextOptedIn
+        )
         saveConfig(context, updated)
+
+        val targetEvent = event ?: loadCachedEvents(context).firstOrNull { it.id == eventId }
+        if (!enabled) {
+            val existingTasks = TaskStorage.loadTasks(context)
+            val matching = if (targetEvent != null) {
+                existingTasks.filter { task ->
+                    task.priority == PriorityLevel.REMINDER &&
+                            task.scheduleType == ScheduleType.ONE_TIME &&
+                            task.title.equals(targetEvent.title, ignoreCase = true) &&
+                            task.triggerTimeMillis == targetEvent.startMillis
+                }
+            } else {
+                emptyList()
+            }
+            if (matching.isNotEmpty()) {
+                val removeIds = matching.map { it.id }.toSet()
+                matching.forEach { AlarmScheduler.cancelTask(context, it.id) }
+                TaskStorage.saveTasks(context, existingTasks.filterNot { it.id in removeIds })
+                notifyTasksUpdated(context)
+            }
+        } else if (targetEvent != null && targetEvent.startMillis > System.currentTimeMillis()) {
+            createAndScheduleReminderTask(context, targetEvent)
+        }
+
         return updated
+    }
+
+    fun setEventReminderIgnored(
+        context: Context,
+        eventId: String,
+        ignored: Boolean,
+        event: SyncedCalendarEvent? = null
+    ): CalendarSyncConfig {
+        return setEventReminderActive(
+            context = context,
+            eventId = eventId,
+            enabled = !ignored,
+            event = event
+        )
+    }
+
+    fun createAndScheduleReminderTask(context: Context, event: SyncedCalendarEvent) {
+        if (event.startMillis <= System.currentTimeMillis()) return
+        val existingTasks = TaskStorage.loadTasks(context)
+        val builtTask = ReminderScheduleEngine.buildReminderFromCalendarEvent(
+            event = event,
+            existingTasks = existingTasks
+        )
+        val exists = existingTasks.any { it.id == builtTask.id }
+        val updatedList = if (exists) {
+            existingTasks.map { if (it.id == builtTask.id) builtTask else it }
+        } else {
+            listOf(builtTask) + existingTasks
+        }
+        TaskStorage.saveTasks(context, updatedList)
+        AlarmScheduler.scheduleTask(context, builtTask)
+        notifyTasksUpdated(context)
+    }
+
+    /**
+     * Auto-schedules reminders ONLY for meetings (or events already toggled ON by the user).
+     * Birthdays, trains, and non-meeting events are never auto-scheduled.
+     */
+    fun autoScheduleEventsIfEligible(context: Context, events: List<SyncedCalendarEvent>) {
+        if (events.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val cfg = loadConfig(context)
+        val existingTasks = TaskStorage.loadTasks(context).toMutableList()
+        var changed = false
+
+        events.forEach { ev ->
+            if (ev.startMillis <= now) return@forEach
+            val shouldAutoSchedule = if (ev.isMeetingItem) {
+                ev.id !in cfg.ignoredEventIds
+            } else {
+                ev.id in cfg.optedInEventIds && ev.id !in cfg.ignoredEventIds
+            }
+            if (!shouldAutoSchedule) return@forEach
+
+            val builtTask = ReminderScheduleEngine.buildReminderFromCalendarEvent(
+                event = ev,
+                existingTasks = existingTasks
+            )
+            val alreadyPresent = existingTasks.any {
+                it.id == builtTask.id || (
+                        it.priority == PriorityLevel.REMINDER &&
+                                it.scheduleType == ScheduleType.ONE_TIME &&
+                                it.title.equals(builtTask.title, ignoreCase = true) &&
+                                it.triggerTimeMillis == builtTask.triggerTimeMillis
+                        )
+            }
+            if (!alreadyPresent) {
+                existingTasks.add(0, builtTask)
+                AlarmScheduler.scheduleTask(context, builtTask)
+                changed = true
+            }
+        }
+
+        if (changed) {
+            TaskStorage.saveTasks(context, existingTasks)
+            notifyTasksUpdated(context)
+        }
     }
 
     fun loadCachedEvents(context: Context): List<SyncedCalendarEvent> {
@@ -283,6 +447,15 @@ object GoogleCalendarSync {
     ): SyncedItemKind {
         if (meetingHint.isNotBlank()) return SyncedItemKind.MEETING
         val combined = "$title $location $description".lowercase()
+
+        val nonMeetingKeywords = listOf(
+            "birthday", "bday", "b-day", "anniversary",
+            "train", "flight", "pnr", "station", "airport", "bus", "cab", "uber", "ola"
+        )
+        if (nonMeetingKeywords.any { combined.contains(it) }) {
+            return SyncedItemKind.EVENT
+        }
+
         val callKeywords = listOf(
             "call", "phone", "dial", "tel:", "sip:", "conference call",
             "1:1 call", "one-on-one call", "voice call", "audio call"
@@ -290,6 +463,7 @@ object GoogleCalendarSync {
         if (callKeywords.any { combined.contains(it) }) {
             return SyncedItemKind.CALL
         }
+
         val meetingKeywords = listOf(
             "meeting", "sync", "standup", "stand-up", "huddle", "interview",
             "demo", "catchup", "catch-up", "1:1", "one-on-one", "review",
@@ -298,6 +472,7 @@ object GoogleCalendarSync {
         if (meetingKeywords.any { combined.contains(it) }) {
             return SyncedItemKind.MEETING
         }
+
         return SyncedItemKind.EVENT
     }
 
@@ -325,6 +500,22 @@ object GoogleCalendarSync {
         } catch (_: Exception) {
             3_600_000L
         }
+    }
+
+    private fun normalizeStartMillis(rawStart: Long, allDay: Boolean): Long {
+        if (!allDay || rawStart <= 0L) return rawStart
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = rawStart
+        }
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
     }
 
     fun syncEventsNow(
@@ -365,7 +556,6 @@ object GoogleCalendarSync {
                 } else {
                     val selectedAccounts = accounts.filter { it.uniqueKey in config.selectedAccountKeys }
                     val selectedEmails = selectedAccounts.map { it.accountName.lowercase() }.toSet()
-                    // Include selected calendar IDs and any sub-calendar under the same selected email
                     accounts.filter {
                         it.uniqueKey in config.selectedAccountKeys ||
                                 (selectedEmails.isNotEmpty() && it.accountName.lowercase() in selectedEmails)
@@ -382,7 +572,6 @@ object GoogleCalendarSync {
 
         val collected = linkedMapOf<String, SyncedCalendarEvent>()
 
-        // 1. Expanded instances (handles recurring series & exceptions)
         val instancesUri = ContentUris.appendId(
             CalendarContract.Instances.CONTENT_URI.buildUpon(),
             windowStart
@@ -429,10 +618,12 @@ object GoogleCalendarSync {
 
                     val evId = if (evIdIdx >= 0) cursor.getLong(evIdIdx).toString() else ""
                     val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty().trim() else ""
-                    val startMillis = if (beginIdx >= 0) cursor.getLong(beginIdx) else 0L
-                    val rawEnd = if (endIdx >= 0 && !cursor.isNull(endIdx)) cursor.getLong(endIdx) else startMillis
-                    val endMillis = if (rawEnd >= startMillis) rawEnd else startMillis
                     val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
+                    val rawStart = if (beginIdx >= 0) cursor.getLong(beginIdx) else 0L
+                    val startMillis = normalizeStartMillis(rawStart, allDay)
+                    val rawEnd = if (endIdx >= 0 && !cursor.isNull(endIdx)) cursor.getLong(endIdx) else startMillis
+                    val normalizedEnd = if (allDay) normalizeStartMillis(rawEnd, true) else rawEnd
+                    val endMillis = if (normalizedEnd >= startMillis) normalizedEnd else startMillis
                     val location = if (locIdx >= 0) cursor.getString(locIdx).orEmpty().trim() else ""
                     val description = if (descIdx >= 0) cursor.getString(descIdx).orEmpty().trim() else ""
 
@@ -463,7 +654,6 @@ object GoogleCalendarSync {
             Log.e(TAG, "Instances query error", e)
         }
 
-        // 2. Unfiltered Events query (no SQL WHERE clause so OEM provider filters cannot drop rows)
         val eventProjection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.CALENDAR_ID,
@@ -512,17 +702,18 @@ object GoogleCalendarSync {
 
                     val evId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else ""
                     val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty().trim() else ""
-                    val startMillis = if (startIdx >= 0) cursor.getLong(startIdx) else 0L
+                    val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
+                    val rawStart = if (startIdx >= 0) cursor.getLong(startIdx) else 0L
+                    val startMillis = normalizeStartMillis(rawStart, allDay)
                     if (startMillis !in windowStart..windowEnd) continue
 
                     val rawEnd = if (endIdx >= 0 && !cursor.isNull(endIdx)) cursor.getLong(endIdx) else 0L
                     val durationStr = if (durIdx >= 0) cursor.getString(durIdx) else null
                     val endMillis = when {
-                        rawEnd >= startMillis && rawEnd > 0L -> rawEnd
+                        rawEnd >= rawStart && rawEnd > 0L -> normalizeStartMillis(rawEnd, allDay)
                         !durationStr.isNullOrBlank() -> startMillis + parseDurationMillis(durationStr)
                         else -> startMillis
                     }
-                    val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
                     val location = if (locIdx >= 0) cursor.getString(locIdx).orEmpty().trim() else ""
                     val description = if (descIdx >= 0) cursor.getString(descIdx).orEmpty().trim() else ""
 
@@ -558,6 +749,9 @@ object GoogleCalendarSync {
         val sorted = collected.values.sortedBy { it.startMillis }
         saveCachedEvents(context, sorted)
         saveConfig(context, config.copy(lastSyncedMillis = System.currentTimeMillis()))
+
+        autoScheduleEventsIfEligible(context, sorted)
+
         return sorted
     }
 }

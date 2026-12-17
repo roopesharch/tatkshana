@@ -42,6 +42,16 @@ enum class ReminderLeadOption(
         id = "ALL_OF_IT",
         title = "All of it (Morning 9 AM, 1 week, 24h, 1h, 30m & 5m before)",
         shortSummary = "All reminder intervals"
+    ),
+    MEETING_AUTO_SCHEDULE(
+        id = "MEETING_AUTO_SCHEDULE",
+        title = "Meeting: Notify 24h before, remind 12h, 1h & 5m before",
+        shortSummary = "24h notif + 12h, 1h & 5m before"
+    ),
+    EVENT_AUTO_SCHEDULE(
+        id = "EVENT_AUTO_SCHEDULE",
+        title = "Event: Notify 12h before, remind 1h & 5m before",
+        shortSummary = "12h notif + 1h & 5m before"
     );
 
     companion object {
@@ -54,7 +64,8 @@ enum class ReminderLeadOption(
 data class ScheduledReminderTrigger(
     val slotIndex: Int,
     val triggerMillis: Long,
-    val label: String
+    val label: String,
+    val notificationOnly: Boolean = false
 )
 
 object ReminderScheduleEngine {
@@ -62,10 +73,19 @@ object ReminderScheduleEngine {
     private const val FIVE_MINUTES_MILLIS = 5L * 60L * 1000L
     private const val THIRTY_MINUTES_MILLIS = 30L * 60L * 1000L
     private const val ONE_HOUR_MILLIS = 60L * 60L * 1000L
+    private const val TWELVE_HOURS_MILLIS = 12L * 60L * 60L * 1000L
     private const val TWENTY_FOUR_HOURS_MILLIS = 24L * 60L * 60L * 1000L
     private const val ONE_WEEK_MILLIS = 7L * 24L * 60L * 60L * 1000L
 
     private const val MAX_SLOTS = 8
+
+    fun defaultLeadOptionForEvent(event: SyncedCalendarEvent): ReminderLeadOption {
+        return if (event.isMeetingItem) {
+            ReminderLeadOption.MEETING_AUTO_SCHEDULE
+        } else {
+            ReminderLeadOption.EVENT_AUTO_SCHEDULE
+        }
+    }
 
     fun defaultLeadOptionForEvent(eventStartMillis: Long): ReminderLeadOption {
         val cal = Calendar.getInstance().apply {
@@ -83,7 +103,7 @@ object ReminderScheduleEngine {
         event: SyncedCalendarEvent,
         existingTasks: List<ReminderTask>
     ): ReminderTask {
-        val leadOption = defaultLeadOptionForEvent(event.startMillis)
+        val leadOption = defaultLeadOptionForEvent(event)
         val existingMatch = existingTasks.firstOrNull { task ->
             task.priority == PriorityLevel.REMINDER &&
                     task.scheduleType == ScheduleType.ONE_TIME &&
@@ -123,7 +143,12 @@ object ReminderScheduleEngine {
         eventMillis: Long,
         nowMillis: Long = System.currentTimeMillis()
     ): List<ScheduledReminderTrigger> {
-        val rawCandidates = mutableListOf<Pair<Long, String>>()
+        // Never compute future reminder triggers for events that are already in the past
+        if (eventMillis <= nowMillis) {
+            return emptyList()
+        }
+
+        val rawCandidates = mutableListOf<ScheduledReminderTrigger>()
 
         fun addMorningNineAmBeforeEvent() {
             val morningCal = Calendar.getInstance().apply {
@@ -136,70 +161,137 @@ object ReminderScheduleEngine {
                     add(Calendar.DAY_OF_YEAR, -1)
                 }
             }
-            rawCandidates.add(morningCal.timeInMillis to "Morning 9 AM")
-        }
-
-        fun addThirtyMinsBefore() {
-            rawCandidates.add((eventMillis - THIRTY_MINUTES_MILLIS) to "30 mins before")
-        }
-
-        fun addFiveMinsBefore() {
-            rawCandidates.add((eventMillis - FIVE_MINUTES_MILLIS) to "5 mins before")
-        }
-
-        fun addOneHourBefore() {
-            rawCandidates.add((eventMillis - ONE_HOUR_MILLIS) to "1 hour before")
-        }
-
-        fun addTwentyFourHoursBefore() {
-            rawCandidates.add((eventMillis - TWENTY_FOUR_HOURS_MILLIS) to "24 hours before")
-        }
-
-        fun addOneWeekBefore() {
-            rawCandidates.add((eventMillis - ONE_WEEK_MILLIS) to "1 week before")
+            rawCandidates.add(
+                ScheduledReminderTrigger(
+                    slotIndex = 0,
+                    triggerMillis = morningCal.timeInMillis,
+                    label = "Morning 9 AM",
+                    notificationOnly = false
+                )
+            )
         }
 
         when (option) {
+            ReminderLeadOption.MEETING_AUTO_SCHEDULE -> {
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - TWENTY_FOUR_HOURS_MILLIS,
+                        label = "24 hours before (Notification)",
+                        notificationOnly = true
+                    )
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - TWELVE_HOURS_MILLIS,
+                        label = "12 hours before",
+                        notificationOnly = false
+                    )
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - ONE_HOUR_MILLIS,
+                        label = "1 hour before",
+                        notificationOnly = false
+                    )
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - FIVE_MINUTES_MILLIS,
+                        label = "5 mins before",
+                        notificationOnly = false
+                    )
+                )
+            }
+
+            ReminderLeadOption.EVENT_AUTO_SCHEDULE -> {
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - TWELVE_HOURS_MILLIS,
+                        label = "12 hours before (Notification)",
+                        notificationOnly = true
+                    )
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - ONE_HOUR_MILLIS,
+                        label = "1 hour before",
+                        notificationOnly = false
+                    )
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(
+                        slotIndex = 0,
+                        triggerMillis = eventMillis - FIVE_MINUTES_MILLIS,
+                        label = "5 mins before",
+                        notificationOnly = false
+                    )
+                )
+            }
+
             ReminderLeadOption.MORNING_9AM_30M_5M -> {
                 addMorningNineAmBeforeEvent()
-                addThirtyMinsBefore()
-                addFiveMinsBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - THIRTY_MINUTES_MILLIS, "30 mins before", false)
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - FIVE_MINUTES_MILLIS, "5 mins before", false)
+                )
             }
 
             ReminderLeadOption.ONE_HOUR_AND_5M -> {
-                addOneHourBefore()
-                addFiveMinsBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - ONE_HOUR_MILLIS, "1 hour before", false)
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - FIVE_MINUTES_MILLIS, "5 mins before", false)
+                )
             }
 
             ReminderLeadOption.TWENTY_FOUR_HOURS_BEFORE -> {
-                addTwentyFourHoursBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - TWENTY_FOUR_HOURS_MILLIS, "24 hours before", false)
+                )
             }
 
             ReminderLeadOption.ONE_WEEK_BEFORE -> {
-                addOneWeekBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - ONE_WEEK_MILLIS, "1 week before", false)
+                )
             }
 
             ReminderLeadOption.ALL_OF_IT -> {
-                addOneWeekBefore()
-                addTwentyFourHoursBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - ONE_WEEK_MILLIS, "1 week before", false)
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - TWENTY_FOUR_HOURS_MILLIS, "24 hours before", false)
+                )
                 addMorningNineAmBeforeEvent()
-                addOneHourBefore()
-                addThirtyMinsBefore()
-                addFiveMinsBefore()
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - ONE_HOUR_MILLIS, "1 hour before", false)
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - THIRTY_MINUTES_MILLIS, "30 mins before", false)
+                )
+                rawCandidates.add(
+                    ScheduledReminderTrigger(0, eventMillis - FIVE_MINUTES_MILLIS, "5 mins before", false)
+                )
             }
         }
 
         val uniqueSorted = rawCandidates
-            .filter { (triggerAt, _) -> triggerAt > nowMillis && triggerAt <= eventMillis }
-            .distinctBy { (triggerAt, _) -> triggerAt }
-            .sortedBy { (triggerAt, _) -> triggerAt }
+            .filter { it.triggerMillis > nowMillis && it.triggerMillis <= eventMillis }
+            .distinctBy { it.triggerMillis }
+            .sortedBy { it.triggerMillis }
 
-        return uniqueSorted.mapIndexed { idx, (triggerAt, label) ->
-            ScheduledReminderTrigger(
-                slotIndex = idx + 1,
-                triggerMillis = triggerAt,
-                label = label
-            )
+        return uniqueSorted.mapIndexed { idx, item ->
+            item.copy(slotIndex = idx + 1)
         }
     }
 
@@ -231,7 +323,8 @@ object ReminderScheduleEngine {
     ) {
         cancelAllReminderTriggers(context, task.id)
 
-        if (!task.isEnabled || task.futureRemindersDisabled) {
+        val now = System.currentTimeMillis()
+        if (!task.isEnabled || task.futureRemindersDisabled || eventMillis <= now) {
             return
         }
 
@@ -239,7 +332,7 @@ object ReminderScheduleEngine {
         val triggers = computeTriggerSchedule(
             option = option,
             eventMillis = eventMillis,
-            nowMillis = System.currentTimeMillis()
+            nowMillis = now
         )
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -249,6 +342,7 @@ object ReminderScheduleEngine {
                 putExtra("TASK_ID", task.id)
                 putExtra(AlarmScheduler.EXTRA_IS_REMINDER_LEAD, true)
                 putExtra(AlarmScheduler.EXTRA_REMINDER_LEAD_LABEL, item.label)
+                putExtra(AlarmScheduler.EXTRA_IS_NOTIFICATION_ONLY, item.notificationOnly)
             }
             val pi = PendingIntent.getBroadcast(
                 context,
@@ -259,10 +353,11 @@ object ReminderScheduleEngine {
             scheduleExact(alarmManager, item.triggerMillis, pi)
         }
 
-        if (triggers.isEmpty() && eventMillis > System.currentTimeMillis()) {
+        if (triggers.isEmpty() && eventMillis > now) {
             val fallbackIntent = Intent(context, AlarmReceiver::class.java).apply {
                 putExtra("TASK_ID", task.id)
                 putExtra(AlarmScheduler.EXTRA_IS_REMINDER_LEAD, false)
+                putExtra(AlarmScheduler.EXTRA_IS_NOTIFICATION_ONLY, false)
             }
             val fallbackPi = PendingIntent.getBroadcast(
                 context,

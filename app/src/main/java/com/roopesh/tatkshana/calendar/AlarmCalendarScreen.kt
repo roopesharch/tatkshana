@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -35,6 +36,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,6 +70,7 @@ import com.roopesh.tatkshana.ReminderTask
 import com.roopesh.tatkshana.ScheduleType
 import com.roopesh.tatkshana.TatkshanaBrandBadge
 import com.roopesh.tatkshana.reminder.ReminderScheduleEngine
+import java.text.DateFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -103,11 +107,11 @@ private sealed interface CalendarDayItem {
 
     data class ExternalEventItem(
         val event: SyncedCalendarEvent,
-        val reminderIgnored: Boolean,
+        val reminderEnabled: Boolean,
         override val timeText: String
     ) : CalendarDayItem {
         override val id: String = event.id
-        override val accentColor: Color = if (reminderIgnored) {
+        override val accentColor: Color = if (!reminderEnabled) {
             Color(0xFF64748B)
         } else {
             when (event.itemKind) {
@@ -118,16 +122,18 @@ private sealed interface CalendarDayItem {
         }
         override val title: String = event.title
         override val subtitleText: String = buildString {
-            append(event.itemKind.label)
+            if (event.isBirthdayItem) {
+                append("Birthday")
+            } else {
+                append(event.itemKind.label)
+            }
             if (event.meetingHint.isNotBlank()) {
                 append(" • ${event.meetingHint}")
             }
             if (event.accountName.isNotBlank()) {
                 append(" • ${event.accountName}")
             }
-            if (reminderIgnored) {
-                append(" • Reminders Off")
-            }
+            append(if (reminderEnabled) " • Reminder On" else " • Reminder Off")
         }
     }
 }
@@ -322,9 +328,12 @@ fun AlarmCalendarScreen(
     var displayYear by remember { mutableIntStateOf(todayYear) }
     var displayMonth by remember { mutableIntStateOf(todayMonth) }
     var eventFilter by remember { mutableStateOf(CalendarEventFilter.ALL) }
+    var upcomingScope by remember { mutableStateOf(UpcomingRangeScope.THIS_MONTH) }
+    var showUpcomingEventsView by remember { mutableStateOf(false) }
+    var showMonthYearPicker by remember { mutableStateOf(false) }
     var selectedDayKeyForPopup by remember { mutableStateOf<Long?>(null) }
-    var ignoredEventIds by remember {
-        mutableStateOf(GoogleCalendarSync.loadConfig(context).ignoredEventIds)
+    var syncConfigState by remember {
+        mutableStateOf(GoogleCalendarSync.loadConfig(context))
     }
 
     var syncedEvents by remember {
@@ -333,12 +342,13 @@ fun AlarmCalendarScreen(
 
     fun refreshSyncState() {
         val cfg = GoogleCalendarSync.loadConfig(context)
-        ignoredEventIds = cfg.ignoredEventIds
+        syncConfigState = cfg
         syncedEvents = if (cfg.syncEnabled) {
             GoogleCalendarSync.syncEventsNow(context, cfg)
         } else {
             GoogleCalendarSync.loadCachedEvents(context)
         }
+        syncConfigState = GoogleCalendarSync.loadConfig(context)
     }
 
     LaunchedEffect(context) {
@@ -355,13 +365,24 @@ fun AlarmCalendarScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val matchesEventFilter: (SyncedCalendarEvent) -> Boolean = remember(eventFilter) {
+        { ev ->
+            when (eventFilter) {
+                CalendarEventFilter.ALL -> true
+                CalendarEventFilter.REMINDERS -> true
+                CalendarEventFilter.MEETINGS_CALLS -> ev.isMeetingItem
+                CalendarEventFilter.EVENTS -> !ev.isMeetingItem
+            }
+        }
+    }
+
     val monthTitle = remember(displayYear, displayMonth) {
         val cal = Calendar.getInstance().apply {
             set(Calendar.YEAR, displayYear)
             set(Calendar.MONTH, displayMonth)
             set(Calendar.DAY_OF_MONTH, 1)
         }
-        SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(cal.time)
+        SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(cal.time)
     }
 
     val daySlots = remember(displayYear, displayMonth) {
@@ -384,7 +405,7 @@ fun AlarmCalendarScreen(
         }
     }
 
-    val itemsByDayKey = remember(tasks, syncedEvents, ignoredEventIds, eventFilter, daySlots) {
+    val itemsByDayKey = remember(tasks, syncedEvents, syncConfigState, eventFilter, daySlots) {
         val map = mutableMapOf<Long, List<CalendarDayItem>>()
         daySlots.forEach { slot ->
             val key = slot.dayKey
@@ -405,16 +426,15 @@ fun AlarmCalendarScreen(
                         val matchesFilter = when (eventFilter) {
                             CalendarEventFilter.ALL -> true
                             CalendarEventFilter.REMINDERS -> false
-                            CalendarEventFilter.MEETINGS_CALLS ->
-                                ev.itemKind == SyncedItemKind.MEETING || ev.itemKind == SyncedItemKind.CALL
-                            CalendarEventFilter.EVENTS -> ev.itemKind == SyncedItemKind.EVENT
+                            CalendarEventFilter.MEETINGS_CALLS -> ev.isMeetingItem
+                            CalendarEventFilter.EVENTS -> !ev.isMeetingItem
                         }
                         matchesFilter && eventMatchesDayKey(ev, key)
                     }.forEach { ev ->
                         add(
                             CalendarDayItem.ExternalEventItem(
                                 event = ev,
-                                reminderIgnored = ev.id in ignoredEventIds,
+                                reminderEnabled = GoogleCalendarSync.isEventReminderEnabled(context, ev, syncConfigState),
                                 timeText = eventDisplayTime(ev)
                             )
                         )
@@ -443,24 +463,40 @@ fun AlarmCalendarScreen(
                 ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TatkshanaBrandBadge(sizeDp = 32)
-                        Spacer(modifier = Modifier.width(10.dp))
+                        TatkshanaBrandBadge(sizeDp = 30)
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Alarm Calendar",
+                                text = if (showUpcomingEventsView) "Upcoming Events" else "Alarm Calendar",
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 18.sp
+                                fontSize = 17.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Tap any day to view or set reminders for events",
-                                fontSize = 11.sp,
-                                color = Color(0xFF94A3B8)
+                                text = if (showUpcomingEventsView) {
+                                    "${upcomingScope.label} • Tap event to expand & toggle reminder"
+                                } else {
+                                    "Tap month to pick year • Tap day for items"
+                                },
+                                fontSize = 10.sp,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = {
+                            if (showUpcomingEventsView) {
+                                showUpcomingEventsView = false
+                            } else {
+                                onBack()
+                            }
+                        }
+                    ) {
                         Text(
                             text = "←",
                             fontSize = 19.sp,
@@ -470,25 +506,30 @@ fun AlarmCalendarScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = { refreshSyncState() }) {
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = { showUpcomingEventsView = !showUpcomingEventsView }
+                    ) {
+                        Text(
+                            text = if (showUpcomingEventsView) "Calendar" else "Upcoming",
+                            color = if (showUpcomingEventsView) Color(0xFF38BDF8) else Color(0xFFA78BFA),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = { refreshSyncState() }
+                    ) {
                         Text(
                             text = "Sync",
                             color = Color(0xFF34D399),
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            displayYear = todayYear
-                            displayMonth = todayMonth
-                        }
-                    ) {
-                        Text(
-                            text = "Today",
-                            color = Color(0xFF38BDF8),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -505,7 +546,7 @@ fun AlarmCalendarScreen(
                 )
                 .padding(paddingValues)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -515,66 +556,80 @@ fun AlarmCalendarScreen(
                     .border(1.dp, Color(0xFF28354D), RoundedCornerShape(16.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (displayMonth == 0) {
-                                    displayMonth = 11
-                                    displayYear -= 1
-                                } else {
-                                    displayMonth -= 1
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    if (!showUpcomingEventsView) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("◀", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
-                        }
+                            OutlinedButton(
+                                onClick = {
+                                    if (displayMonth == 0) {
+                                        displayMonth = 11
+                                        displayYear -= 1
+                                    } else {
+                                        displayMonth -= 1
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("◀", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = monthTitle,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFF8FAFC)
-                            )
-                            Text(
-                                text = "$monthEventCount item(s) in month",
-                                fontSize = 11.sp,
-                                color = Color(0xFF38BDF8),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showMonthYearPicker = true }
+                                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "$monthTitle ▾",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFF8FAFC),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$monthEventCount item(s) • Month/Year picker",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF38BDF8),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                        OutlinedButton(
-                            onClick = {
-                                if (displayMonth == 11) {
-                                    displayMonth = 0
-                                    displayYear += 1
-                                } else {
-                                    displayMonth += 1
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("▶", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
+                            OutlinedButton(
+                                onClick = {
+                                    if (displayMonth == 11) {
+                                        displayMonth = 0
+                                        displayYear += 1
+                                    } else {
+                                        displayMonth += 1
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("▶", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
                         }
                     }
 
-                    Row(
+                    LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        CalendarEventFilter.entries.forEach { filter ->
+                        items(CalendarEventFilter.entries) { filter ->
                             val isSelected = eventFilter == filter
                             val chipAccent = when (filter) {
                                 CalendarEventFilter.MEETINGS_CALLS -> Color(0xFFA78BFA)
@@ -603,126 +658,139 @@ fun AlarmCalendarScreen(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                weekLabels.forEach { label ->
-                    val isWeekend = label == "Sat" || label == "Sun"
-                    Text(
-                        text = label,
-                        color = if (isWeekend) Color(0xFFFBBF24) else Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .border(1.dp, Color(0xFF28354D), RoundedCornerShape(18.dp))
-            ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(7),
-                    contentPadding = PaddingValues(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxSize()
+            if (showUpcomingEventsView) {
+                UpcomingEventsScreen(
+                    events = syncedEvents,
+                    syncConfig = syncConfigState,
+                    upcomingScope = upcomingScope,
+                    onUpcomingScopeChange = { upcomingScope = it },
+                    isEventFiltered = matchesEventFilter,
+                    onSyncConfigChanged = { syncConfigState = it },
+                    onSetReminderForEvent = onSetReminderForEvent,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(daySlots) { slot ->
-                        val dayNum = slot.dayOfMonth
-                        val dayKey = slot.dayKey
-                        if (dayNum == null || dayKey == null) {
-                            Box(modifier = Modifier.aspectRatio(0.88f))
-                        } else {
-                            val dayItems = itemsByDayKey[dayKey].orEmpty()
-                            val isToday = dayKey == todayKey
-                            val isSelected = dayKey == selectedDayKeyForPopup
-                            val hasItems = dayItems.isNotEmpty()
+                    weekLabels.forEach { label ->
+                        val isWeekend = label == "Sat" || label == "Sun"
+                        Text(
+                            text = label,
+                            color = if (isWeekend) Color(0xFFFBBF24) else Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-                            val borderColor = when {
-                                isSelected -> Color(0xFFFBBF24)
-                                isToday -> Color(0xFF38BDF8)
-                                hasItems -> Color(0xFF38BDF8).copy(alpha = 0.45f)
-                                else -> Color(0xFF233046)
-                            }
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .border(1.dp, Color(0xFF28354D), RoundedCornerShape(18.dp))
+                ) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(7),
+                        contentPadding = PaddingValues(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(daySlots) { slot ->
+                            val dayNum = slot.dayOfMonth
+                            val dayKey = slot.dayKey
+                            if (dayNum == null || dayKey == null) {
+                                Box(modifier = Modifier.aspectRatio(0.88f))
+                            } else {
+                                val dayItems = itemsByDayKey[dayKey].orEmpty()
+                                val isToday = dayKey == todayKey
+                                val isSelected = dayKey == selectedDayKeyForPopup
+                                val hasItems = dayItems.isNotEmpty()
 
-                            val bgColor = when {
-                                isToday -> Color(0xFF17293E)
-                                hasItems -> Color(0xFF192336)
-                                else -> Color(0xFF0F1623)
-                            }
+                                val borderColor = when {
+                                    isSelected -> Color(0xFFFBBF24)
+                                    isToday -> Color(0xFF38BDF8)
+                                    hasItems -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+                                    else -> Color(0xFF233046)
+                                }
 
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .aspectRatio(0.88f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(bgColor)
-                                    .border(
-                                        width = if (isToday || isSelected) 1.5.dp else 1.dp,
-                                        color = borderColor,
-                                        shape = RoundedCornerShape(12.dp)
+                                val bgColor = when {
+                                    isToday -> Color(0xFF17293E)
+                                    hasItems -> Color(0xFF192336)
+                                    else -> Color(0xFF0F1623)
+                                }
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .aspectRatio(0.88f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(bgColor)
+                                        .border(
+                                            width = if (isToday || isSelected) 1.5.dp else 1.dp,
+                                            color = borderColor,
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            selectedDayKeyForPopup = dayKey
+                                        }
+                                        .padding(vertical = 6.dp, horizontal = 2.dp)
+                                ) {
+                                    Text(
+                                        text = dayNum.toString(),
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isToday || hasItems) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = when {
+                                            isToday -> Color(0xFF38BDF8)
+                                            hasItems -> Color(0xFFF8FAFC)
+                                            else -> Color(0xFF94A3B8)
+                                        }
                                     )
-                                    .clickable {
-                                        selectedDayKeyForPopup = dayKey
-                                    }
-                                    .padding(vertical = 6.dp, horizontal = 2.dp)
-                            ) {
-                                Text(
-                                    text = dayNum.toString(),
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isToday || hasItems) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = when {
-                                        isToday -> Color(0xFF38BDF8)
-                                        hasItems -> Color(0xFFF8FAFC)
-                                        else -> Color(0xFF94A3B8)
-                                    }
-                                )
 
-                                if (hasItems) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                    if (hasItems) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            dayItems.take(3).forEach { dayItem ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(dayItem.accentColor)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                dayItems.take(3).forEach { dayItem ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(dayItem.accentColor)
+                                                    )
+                                                }
+                                            }
+                                            if (dayItems.size > 3) {
+                                                Text(
+                                                    text = "+${dayItems.size - 3}",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFFFBBF24)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "${dayItems.size}",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFCBD5E1)
                                                 )
                                             }
                                         }
-                                        if (dayItems.size > 3) {
-                                            Text(
-                                                text = "+${dayItems.size - 3}",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFFBBF24)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "${dayItems.size}",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFCBD5E1)
-                                            )
-                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.height(10.dp))
                                     }
-                                } else {
-                                    Spacer(modifier = Modifier.height(10.dp))
                                 }
                             }
                         }
@@ -754,13 +822,133 @@ fun AlarmCalendarScreen(
         }
     }
 
+    if (showMonthYearPicker) {
+        val monthShortNames = remember { DateFormatSymbols(Locale.getDefault()).shortMonths.take(12) }
+        val yearOptions = remember(todayYear) { (todayYear - 1..(todayYear + 6)).toList() }
+        var pickedMonth by remember(displayMonth) { mutableIntStateOf(displayMonth) }
+        var pickedYear by remember(displayYear) { mutableIntStateOf(displayYear) }
+
+        Dialog(onDismissRequest = { showMonthYearPicker = false }) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF141C2B)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Select Month & Year",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFF8FAFC)
+                    )
+
+                    Text(
+                        text = "Year",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF94A3B8)
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(yearOptions) { yr ->
+                            val selected = yr == pickedYear
+                            FilterChip(
+                                selected = selected,
+                                onClick = { pickedYear = yr },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF38BDF8).copy(alpha = 0.25f),
+                                    selectedLabelColor = Color(0xFF38BDF8)
+                                ),
+                                label = {
+                                    Text(
+                                        text = yr.toString(),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Month",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF94A3B8)
+                    )
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.height(175.dp)
+                    ) {
+                        items(monthShortNames.size) { idx ->
+                            val isSelected = idx == pickedMonth
+                            Surface(
+                                color = if (isSelected) Color(0xFF38BDF8).copy(alpha = 0.22f) else Color(0xFF0F1623),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF38BDF8) else Color(0xFF233046),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { pickedMonth = idx }
+                            ) {
+                                Text(
+                                    text = monthShortNames[idx],
+                                    color = if (isSelected) Color(0xFF38BDF8) else Color(0xFFE2E8F0),
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = { showMonthYearPicker = false },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Cancel", color = Color(0xFF94A3B8))
+                        }
+                        Button(
+                            onClick = {
+                                displayYear = pickedYear
+                                displayMonth = pickedMonth
+                                showMonthYearPicker = false
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF38BDF8),
+                                contentColor = Color(0xFF06131C)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Jump", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val popupKey = selectedDayKeyForPopup
     if (popupKey != null) {
         val dayEntries = itemsByDayKey[popupKey].orEmpty()
-        val eligibleEventsOnDay = dayEntries
-            .filterIsInstance<CalendarDayItem.ExternalEventItem>()
-            .filterNot { it.reminderIgnored }
-            .map { it.event }
 
         Dialog(onDismissRequest = { selectedDayKeyForPopup = null }) {
             Card(
@@ -788,7 +976,7 @@ fun AlarmCalendarScreen(
                             )
                             Text(
                                 text = if (dayEntries.isEmpty()) {
-                                    "No reminders, meetings, calls or events on this date"
+                                    "No reminders, meetings, birthdays or events on this date"
                                 } else {
                                     "${dayEntries.size} item(s) scheduled"
                                 },
@@ -807,24 +995,6 @@ fun AlarmCalendarScreen(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    if (eligibleEventsOnDay.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                eligibleEventsOnDay.forEach { ev -> onSetReminderForEvent(ev) }
-                                selectedDayKeyForPopup = null
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Set Reminders for ${eligibleEventsOnDay.size} Active Calendar Item(s)",
-                                color = Color(0xFF60A5FA),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
                             )
                         }
                     }
@@ -861,7 +1031,7 @@ fun AlarmCalendarScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 320.dp)
+                                .heightIn(max = 340.dp)
                         ) {
                             items(dayEntries, key = { it.id }) { entry ->
                                 when (entry) {
@@ -940,15 +1110,6 @@ fun AlarmCalendarScreen(
                                                     )
                                                 }
 
-                                                if (item.todos.isNotEmpty()) {
-                                                    val doneCount = item.todos.count { it.isDone }
-                                                    Text(
-                                                        text = "Checklist: $doneCount/${item.todos.size} done",
-                                                        fontSize = 11.sp,
-                                                        color = Color(0xFF94A3B8)
-                                                    )
-                                                }
-
                                                 Row(
                                                     horizontalArrangement = Arrangement.End,
                                                     modifier = Modifier.fillMaxWidth()
@@ -978,9 +1139,9 @@ fun AlarmCalendarScreen(
 
                                     is CalendarDayItem.ExternalEventItem -> {
                                         val ev = entry.event
-                                        val isIgnored = entry.reminderIgnored
+                                        val isReminderOn = entry.reminderEnabled
                                         val accent = entry.accentColor
-                                        val autoLead = ReminderScheduleEngine.defaultLeadOptionForEvent(ev.startMillis)
+                                        val autoLead = ReminderScheduleEngine.defaultLeadOptionForEvent(ev)
                                         Card(
                                             shape = RoundedCornerShape(14.dp),
                                             colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2234)),
@@ -990,7 +1151,7 @@ fun AlarmCalendarScreen(
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Row(
                                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1023,12 +1184,10 @@ fun AlarmCalendarScreen(
                                                         shape = RoundedCornerShape(8.dp)
                                                     ) {
                                                         Text(
-                                                            text = if (isIgnored) {
-                                                                "Reminders Off"
-                                                            } else if (ev.meetingHint.isNotBlank()) {
-                                                                ev.meetingHint
-                                                            } else {
-                                                                ev.itemKind.label
+                                                            text = when {
+                                                                ev.isBirthdayItem -> "Birthday"
+                                                                ev.meetingHint.isNotBlank() -> ev.meetingHint
+                                                                else -> ev.itemKind.label
                                                             },
                                                             color = accent,
                                                             fontSize = 10.sp,
@@ -1048,14 +1207,14 @@ fun AlarmCalendarScreen(
                                                 )
 
                                                 Text(
-                                                    text = if (isIgnored) {
-                                                        "Ignored for reminders (kept visible in calendar)"
+                                                    text = if (isReminderOn) {
+                                                        "Schedule: ${autoLead.shortSummary}"
                                                     } else {
-                                                        "Auto Schedule: ${autoLead.shortSummary}"
+                                                        "Reminder OFF (toggle to set reminder)"
                                                     },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = if (isIgnored) Color(0xFF94A3B8) else Color(0xFF60A5FA)
+                                                    color = if (isReminderOn) Color(0xFF60A5FA) else Color(0xFF94A3B8)
                                                 )
 
                                                 if (ev.location.isNotBlank()) {
@@ -1079,49 +1238,45 @@ fun AlarmCalendarScreen(
                                                 }
 
                                                 Row(
-                                                    horizontalArrangement = Arrangement.End,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.fillMaxWidth()
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 2.dp)
                                                 ) {
-                                                    TextButton(
-                                                        onClick = {
-                                                            val nextCfg = GoogleCalendarSync.setEventReminderIgnored(
-                                                                context = context,
-                                                                eventId = ev.id,
-                                                                ignored = !isIgnored
-                                                            )
-                                                            ignoredEventIds = nextCfg.ignoredEventIds
-                                                        }
-                                                    ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = if (isIgnored) "Allow Reminders" else "Ignore Reminders",
-                                                            color = if (isIgnored) Color(0xFF34D399) else Color(0xFFFBBF24),
+                                                            text = "Event Reminder",
+                                                            color = Color(0xFFF8FAFC),
                                                             fontWeight = FontWeight.Bold,
-                                                            fontSize = 11.sp
+                                                            fontSize = 12.sp
+                                                        )
+                                                        Text(
+                                                            text = if (isReminderOn) "Reminder ON" else "Reminder OFF",
+                                                            color = if (isReminderOn) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                                            fontSize = 10.sp
                                                         )
                                                     }
 
-                                                    if (!isIgnored) {
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Button(
-                                                            onClick = {
-                                                                selectedDayKeyForPopup = null
-                                                                onSetReminderForEvent(ev)
-                                                            },
-                                                            colors = ButtonDefaults.buttonColors(
-                                                                containerColor = Color(0xFF60A5FA),
-                                                                contentColor = Color(0xFF06131C)
-                                                            ),
-                                                            shape = RoundedCornerShape(10.dp),
-                                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "Set Reminder",
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                fontSize = 11.sp
+                                                    Switch(
+                                                        checked = isReminderOn,
+                                                        onCheckedChange = { turnOn ->
+                                                            val nextCfg = GoogleCalendarSync.setEventReminderActive(
+                                                                context = context,
+                                                                eventId = ev.id,
+                                                                enabled = turnOn,
+                                                                event = ev
                                                             )
-                                                        }
-                                                    }
+                                                            syncConfigState = nextCfg
+                                                            if (turnOn) {
+                                                                onSetReminderForEvent(ev)
+                                                            }
+                                                        },
+                                                        colors = SwitchDefaults.colors(
+                                                            checkedThumbColor = Color(0xFF06131C),
+                                                            checkedTrackColor = Color(0xFF38BDF8)
+                                                        )
+                                                    )
                                                 }
                                             }
                                         }

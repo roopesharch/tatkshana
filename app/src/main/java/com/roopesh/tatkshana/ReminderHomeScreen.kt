@@ -63,7 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -94,8 +93,65 @@ private enum class HomeTaskFilter(val label: String) {
 }
 
 @Composable
+private fun LiveCalendarFabIcon(
+    modifier: Modifier = Modifier
+) {
+    val calendarRed = Color(0xFFDC2626)
+    val calendarBorder = Color(0xFFD1D5DB)
+    val pageWhite = Color(0xFFFFFFFF)
+    val dayInk = Color(0xFF111827)
+
+    val now = remember { Date() }
+    val monthFormatter = remember { SimpleDateFormat("MMM", Locale.getDefault()) }
+    val dayFormatter = remember { SimpleDateFormat("d", Locale.getDefault()) }
+    val monthText = remember(now) { monthFormatter.format(now).uppercase(Locale.getDefault()) }
+    val dayText = remember(now) { dayFormatter.format(now) }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .size(width = 30.dp, height = 32.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(pageWhite)
+            .border(1.dp, calendarBorder, RoundedCornerShape(7.dp))
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(calendarRed)
+                .padding(vertical = 1.5.dp)
+        ) {
+            Text(
+                text = monthText,
+                color = Color.White,
+                fontSize = 7.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 1.dp)
+        ) {
+            Text(
+                text = dayText,
+                color = dayInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
 private fun BlueGearIcon(
-    tint: Color = Color(0xFF38BDF8),
+    tint: Color,
     modifier: Modifier = Modifier.size(22.dp)
 ) {
     Canvas(modifier = modifier) {
@@ -140,6 +196,9 @@ fun TatkshanaApp() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val permissions = rememberAppPermissionsController()
+
+    var themeMode by remember { mutableStateOf(ThemeStorage.loadThemeMode(context)) }
+    val palette = rememberTatkshanaPalette(themeMode)
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var selectedFilter by remember { mutableStateOf(HomeTaskFilter.TOTAL) }
@@ -208,6 +267,7 @@ fun TatkshanaApp() {
     }
 
     LaunchedEffect(Unit) {
+        themeMode = ThemeStorage.loadThemeMode(context)
         refreshOverlayState()
         syncCalendarIfEnabled()
         reloadTasksFromStorage()
@@ -217,6 +277,7 @@ fun TatkshanaApp() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                themeMode = ThemeStorage.loadThemeMode(context)
                 refreshOverlayState()
                 syncCalendarIfEnabled()
                 reloadTasksFromStorage()
@@ -320,364 +381,378 @@ fun TatkshanaApp() {
         label = "ringing_banner_alpha"
     )
 
-    if (showProofsGallery) {
-        PastCriticalProofsSheet(
-            proofs = savedProofs.toList(),
-            onDismiss = { showProofsGallery = false }
-        )
-    }
+    TatkshanaTheme(themeMode = themeMode) {
+        if (showProofsGallery) {
+            PastCriticalProofsSheet(
+                proofs = savedProofs.toList(),
+                onDismiss = { showProofsGallery = false }
+            )
+        }
 
-    if (isSettingsOpen) {
-        SettingsScreen(
-            onBack = { isSettingsOpen = false }
-        )
-    } else if (isCalendarOpen) {
-        AlarmCalendarScreen(
-            tasks = tasks.toList(),
-            onBack = { isCalendarOpen = false },
-            onEditTask = { targetTask ->
-                isCalendarOpen = false
-                initialTriggerMillisForNewTask = null
-                taskBeingEdited = targetTask
-                isFormOpen = true
-            },
-            onCreateForDate = { dayKey ->
-                val year = (dayKey / 10_000L).toInt()
-                val month = ((dayKey % 10_000L) / 100L).toInt() - 1
-                val day = (dayKey % 100L).toInt()
-                val cal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month.coerceIn(0, 11))
-                    set(Calendar.DAY_OF_MONTH, day.coerceIn(1, 31))
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
+        if (isSettingsOpen) {
+            SettingsScreen(
+                onBack = { isSettingsOpen = false },
+                themeMode = themeMode,
+                onThemeModeChange = { nextMode -> themeMode = nextMode }
+            )
+        } else if (isCalendarOpen) {
+            AlarmCalendarScreen(
+                tasks = tasks.toList(),
+                onBack = { isCalendarOpen = false },
+                onEditTask = { targetTask ->
+                    isCalendarOpen = false
+                    initialTriggerMillisForNewTask = null
+                    taskBeingEdited = targetTask
+                    isFormOpen = true
+                },
+                onCreateForDate = { dayKey ->
+                    val year = (dayKey / 10_000L).toInt()
+                    val month = ((dayKey % 10_000L) / 100L).toInt() - 1
+                    val day = (dayKey % 100L).toInt()
+                    val cal = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month.coerceIn(0, 11))
+                        set(Calendar.DAY_OF_MONTH, day.coerceIn(1, 31))
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    isCalendarOpen = false
+                    taskBeingEdited = null
+                    initialTriggerMillisForNewTask = cal.timeInMillis
+                    isFormOpen = true
+                },
+                onSetReminderForEvent = { syncedEvent ->
+                    createReminderFromCalendarEvent(syncedEvent)
                 }
-                isCalendarOpen = false
-                taskBeingEdited = null
-                initialTriggerMillisForNewTask = cal.timeInMillis
-                isFormOpen = true
-            },
-            onSetReminderForEvent = { syncedEvent ->
-                createReminderFromCalendarEvent(syncedEvent)
-            }
-        )
-    } else if (isFormOpen) {
-        ReminderFormScreen(
-            existingTask = taskBeingEdited,
-            initialTriggerMillis = initialTriggerMillisForNewTask,
-            allTasks = tasks.toList(),
-            onBack = {
-                isFormOpen = false
-                taskBeingEdited = null
-                initialTriggerMillisForNewTask = null
-            },
-            onSave = { savedTask ->
-                val exists = tasks.any { it.id == savedTask.id }
-                val baseList = if (exists) {
-                    tasks.map { if (it.id == savedTask.id) savedTask else it }
-                } else {
-                    listOf(savedTask) + tasks
+            )
+        } else if (isFormOpen) {
+            ReminderFormScreen(
+                existingTask = taskBeingEdited,
+                initialTriggerMillis = initialTriggerMillisForNewTask,
+                allTasks = tasks.toList(),
+                palette = palette,
+                onBack = {
+                    isFormOpen = false
+                    taskBeingEdited = null
+                    initialTriggerMillisForNewTask = null
+                },
+                onSave = { savedTask ->
+                    val exists = tasks.any { it.id == savedTask.id }
+                    val baseList = if (exists) {
+                        tasks.map { if (it.id == savedTask.id) savedTask else it }
+                    } else {
+                        listOf(savedTask) + tasks
+                    }
+                    TaskStorage.saveTasks(context, baseList)
+                    AlarmScheduler.scheduleTask(context, savedTask)
+
+                    val syncedList = TaskStorage.loadTasks(context)
+                    tasks.clear()
+                    tasks.addAll(syncedList)
+
+                    val activeTask = syncedList.firstOrNull { it.id == savedTask.id } ?: savedTask
+                    Toast.makeText(
+                        context,
+                        "Saved! Next alarm: ${formatter.format(Date(activeTask.triggerTimeMillis))}",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    isFormOpen = false
+                    taskBeingEdited = null
+                    initialTriggerMillisForNewTask = null
                 }
-                TaskStorage.saveTasks(context, baseList)
-                AlarmScheduler.scheduleTask(context, savedTask)
-
-                val syncedList = TaskStorage.loadTasks(context)
-                tasks.clear()
-                tasks.addAll(syncedList)
-
-                val activeTask = syncedList.firstOrNull { it.id == savedTask.id } ?: savedTask
-                Toast.makeText(
-                    context,
-                    "Saved! Next alarm: ${formatter.format(Date(activeTask.triggerTimeMillis))}",
-                    Toast.LENGTH_LONG
-                ).show()
-
-                isFormOpen = false
-                taskBeingEdited = null
-                initialTriggerMillisForNewTask = null
-            }
-        )
-    } else {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color(0xFF111827),
-                        titleContentColor = Color(0xFFF8FAFC)
-                    ),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TatkshanaBrandBadge(sizeDp = 36)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Tatkshana",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 19.sp
-                                )
-                                Text(
-                                    text = "Priority Alarms & Task Proof",
-                                    fontSize = 10.sp,
-                                    color = Color(0xFF94A3B8)
-                                )
+            )
+        } else {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = palette.topBarBg,
+                            titleContentColor = palette.textPrimary
+                        ),
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TatkshanaBrandBadge(sizeDp = 36)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Tatkshana",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 19.sp
+                                    )
+                                    Text(
+                                        text = "Priority Alarms & Task Proof",
+                                        fontSize = 10.sp,
+                                        color = palette.textSecondary
+                                    )
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { isSettingsOpen = true }) {
-                            BlueGearIcon(tint = Color(0xFF38BDF8))
-                        }
-                    }
-                )
-            },
-            floatingActionButton = {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 32.dp)
-                ) {
-                    FloatingActionButton(
-                        onClick = { isCalendarOpen = true },
-                        containerColor = Color(0xFF1A2234),
-                        contentColor = Color(0xFF38BDF8),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.border(
-                            1.dp,
-                            Color(0xFF38BDF8).copy(alpha = 0.55f),
-                            RoundedCornerShape(14.dp)
-                        )
-                    ) {
-                        Text(
-                            text = "📅 Calendar",
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                    }
-
-                    if (savedProofs.isNotEmpty()) {
-                        PastProofBottomBarButton(
-                            onClick = {
-                                refreshProofs()
-                                showProofsGallery = true
-                            }
-                        )
-                    }
-
-                    FloatingActionButton(
-                        onClick = {
-                            taskBeingEdited = null
-                            initialTriggerMillisForNewTask = null
-                            isFormOpen = true
                         },
-                        containerColor = Color(0xFF38BDF8),
-                        contentColor = Color(0xFF06131C),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(
-                            text = "+ New",
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                    }
-                }
-            }
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF0B0F17), Color(0xFF101827))
-                        )
+                        actions = {
+                            IconButton(onClick = { isSettingsOpen = true }) {
+                                BlueGearIcon(tint = palette.accentPrimary)
+                            }
+                        }
                     )
-                    .padding(paddingValues)
-            ) {
-                if (ringingTaskId != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF3A1219)),
-                        shape = RoundedCornerShape(14.dp),
+                },
+                floatingActionButton = {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .alpha(blinkAlpha)
-                            .border(1.5.dp, Color(0xFFF87171), RoundedCornerShape(14.dp))
-                            .clickable { openRingingScreen(ringingTaskId) }
+                            .padding(start = 32.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
+                        FloatingActionButton(
+                            onClick = { isCalendarOpen = true },
+                            containerColor = palette.elevatedSurfaceBg,
+                            contentColor = palette.accentPrimary,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.border(
+                                1.dp,
+                                palette.accentPrimary.copy(alpha = 0.55f),
+                                RoundedCornerShape(14.dp)
+                            )
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "● ALARM RINGING NOW — TAP TO OPEN",
-                                    color = Color(0xFFF87171),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    text = ringingTask?.title ?: "Active Reminder",
-                                    color = Color(0xFFF8FAFC),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Button(
-                                onClick = { openRingingScreen(ringingTaskId) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFF87171),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             ) {
-                                Text("Open & Stop", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                LiveCalendarFabIcon()
+                                Text(
+                                    text = "Calendar",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
-                    }
-                }
 
-                val activeCount = tasks.count { it.isEnabled }
-                val inactiveCount = tasks.count { !it.isEnabled }
-                val criticalCount = tasks.count { it.priority == PriorityLevel.CRITICAL }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    SummaryPill(
-                        label = "Total",
-                        value = tasks.size.toString(),
-                        accent = Color(0xFF38BDF8),
-                        selected = selectedFilter == HomeTaskFilter.TOTAL,
-                        onClick = { selectedFilter = HomeTaskFilter.TOTAL },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SummaryPill(
-                        label = "Active",
-                        value = activeCount.toString(),
-                        accent = Color(0xFF34D399),
-                        selected = selectedFilter == HomeTaskFilter.ACTIVE,
-                        onClick = { selectedFilter = HomeTaskFilter.ACTIVE },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SummaryPill(
-                        label = "Inactive",
-                        value = inactiveCount.toString(),
-                        accent = Color(0xFF94A3B8),
-                        selected = selectedFilter == HomeTaskFilter.INACTIVE,
-                        onClick = { selectedFilter = HomeTaskFilter.INACTIVE },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SummaryPill(
-                        label = "Critical",
-                        value = criticalCount.toString(),
-                        accent = Color(0xFFF87171),
-                        selected = selectedFilter == HomeTaskFilter.CRITICAL,
-                        onClick = { selectedFilter = HomeTaskFilter.CRITICAL },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                val filteredTasks = remember(tasks.toList(), selectedFilter) {
-                    when (selectedFilter) {
-                        HomeTaskFilter.TOTAL -> tasks.toList()
-                        HomeTaskFilter.ACTIVE -> tasks.filter { it.isEnabled }
-                        HomeTaskFilter.INACTIVE -> tasks.filter { !it.isEnabled }
-                        HomeTaskFilter.CRITICAL -> tasks.filter { it.priority == PriorityLevel.CRITICAL }
-                    }
-                }
-
-                if (filteredTasks.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TatkshanaBrandBadge(sizeDp = 56)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = when (selectedFilter) {
-                                    HomeTaskFilter.TOTAL -> "No reminders yet"
-                                    HomeTaskFilter.ACTIVE -> "No active reminders"
-                                    HomeTaskFilter.INACTIVE -> "No inactive reminders"
-                                    HomeTaskFilter.CRITICAL -> "No critical reminders"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = Color(0xFFF1F5F9)
-                            )
-                            Text(
-                                text = if (selectedFilter == HomeTaskFilter.TOTAL) {
-                                    "Tap + New to set an alarm or hourly task"
-                                } else {
-                                    "Tap Total to view all items or + New to add one"
-                                },
-                                fontSize = 12.sp,
-                                color = Color(0xFF94A3B8),
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredTasks, key = { it.id }) { task ->
-                            ReminderCard(
-                                task = task,
-                                onToggleEnabled = { enabled ->
-                                    val updatedTask = task.copy(
-                                        isEnabled = enabled,
-                                        futureRemindersDisabled = if (enabled) false else task.futureRemindersDisabled
-                                    )
-                                    val updatedList = tasks.map { if (it.id == task.id) updatedTask else it }
-                                    persistAndSync(updatedList)
-                                    if (enabled) {
-                                        AlarmScheduler.scheduleTask(context, updatedTask)
-                                    } else {
-                                        AlarmScheduler.cancelTask(context, task.id)
-                                    }
-                                },
-                                onToggleTodo = { todoId ->
-                                    val updatedTodos = task.todos.map {
-                                        if (it.id == todoId) it.copy(isDone = !it.isDone) else it
-                                    }
-                                    val updatedTask = task.copy(todos = updatedTodos)
-                                    val updatedList = tasks.map { if (it.id == task.id) updatedTask else it }
-                                    persistAndSync(updatedList)
-                                },
-                                onEdit = {
-                                    taskBeingEdited = task
-                                    initialTriggerMillisForNewTask = null
-                                    isFormOpen = true
-                                },
-                                onTestRingNow = {
-                                    val serviceIntent = Intent(context, AlarmService::class.java).apply {
-                                        putExtra("TASK_ID", task.id)
-                                    }
-                                    ContextCompat.startForegroundService(context, serviceIntent)
-                                },
-                                onDelete = {
-                                    AlarmScheduler.cancelTask(context, task.id)
-                                    persistAndSync(tasks.filterNot { it.id == task.id })
+                        if (savedProofs.isNotEmpty()) {
+                            PastProofBottomBarButton(
+                                onClick = {
+                                    refreshProofs()
+                                    showProofsGallery = true
                                 }
                             )
                         }
-                        item { Spacer(modifier = Modifier.height(80.dp)) }
+
+                        FloatingActionButton(
+                            onClick = {
+                                taskBeingEdited = null
+                                initialTriggerMillisForNewTask = null
+                                isFormOpen = true
+                            },
+                            containerColor = palette.accentPrimary,
+                            contentColor = palette.onAccentPrimary,
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "+ New",
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                    }
+                }
+            ) { paddingValues ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.screenGradientBrush())
+                        .padding(paddingValues)
+                ) {
+                    if (ringingTaskId != null) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = palette.ringingBannerBg),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .alpha(blinkAlpha)
+                                .border(1.5.dp, palette.accentDanger, RoundedCornerShape(14.dp))
+                                .clickable { openRingingScreen(ringingTaskId) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "● ALARM RINGING NOW — TAP TO OPEN",
+                                        color = palette.accentDanger,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = ringingTask?.title ?: "Active Reminder",
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                Button(
+                                    onClick = { openRingingScreen(ringingTaskId) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accentDanger,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Open & Stop", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    val activeCount = tasks.count { it.isEnabled }
+                    val inactiveCount = tasks.count { !it.isEnabled }
+                    val criticalCount = tasks.count { it.priority == PriorityLevel.CRITICAL }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        SummaryPill(
+                            label = "Total",
+                            value = tasks.size.toString(),
+                            accent = palette.accentPrimary,
+                            palette = palette,
+                            selected = selectedFilter == HomeTaskFilter.TOTAL,
+                            onClick = { selectedFilter = HomeTaskFilter.TOTAL },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryPill(
+                            label = "Active",
+                            value = activeCount.toString(),
+                            accent = palette.accentPositive,
+                            palette = palette,
+                            selected = selectedFilter == HomeTaskFilter.ACTIVE,
+                            onClick = { selectedFilter = HomeTaskFilter.ACTIVE },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryPill(
+                            label = "Inactive",
+                            value = inactiveCount.toString(),
+                            accent = palette.textSecondary,
+                            palette = palette,
+                            selected = selectedFilter == HomeTaskFilter.INACTIVE,
+                            onClick = { selectedFilter = HomeTaskFilter.INACTIVE },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryPill(
+                            label = "Critical",
+                            value = criticalCount.toString(),
+                            accent = palette.accentDanger,
+                            palette = palette,
+                            selected = selectedFilter == HomeTaskFilter.CRITICAL,
+                            onClick = { selectedFilter = HomeTaskFilter.CRITICAL },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    val filteredTasks = remember(tasks.toList(), selectedFilter) {
+                        when (selectedFilter) {
+                            HomeTaskFilter.TOTAL -> tasks.toList()
+                            HomeTaskFilter.ACTIVE -> tasks.filter { it.isEnabled }
+                            HomeTaskFilter.INACTIVE -> tasks.filter { !it.isEnabled }
+                            HomeTaskFilter.CRITICAL -> tasks.filter { it.priority == PriorityLevel.CRITICAL }
+                        }
+                    }
+
+                    if (filteredTasks.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                TatkshanaBrandBadge(sizeDp = 56)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = when (selectedFilter) {
+                                        HomeTaskFilter.TOTAL -> "No reminders yet"
+                                        HomeTaskFilter.ACTIVE -> "No active reminders"
+                                        HomeTaskFilter.INACTIVE -> "No inactive reminders"
+                                        HomeTaskFilter.CRITICAL -> "No critical reminders"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = if (selectedFilter == HomeTaskFilter.TOTAL) {
+                                        "Tap + New to set an alarm or hourly task"
+                                    } else {
+                                        "Tap Total to view all items or + New to add one"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredTasks, key = { it.id }) { task ->
+                                ReminderCard(
+                                    task = task,
+                                    palette = palette,
+                                    onToggleEnabled = { enabled ->
+                                        val updatedTask = task.copy(
+                                            isEnabled = enabled,
+                                            futureRemindersDisabled = if (enabled) false else task.futureRemindersDisabled
+                                        )
+                                        val updatedList = tasks.map { if (it.id == task.id) updatedTask else it }
+                                        persistAndSync(updatedList)
+                                        if (enabled) {
+                                            AlarmScheduler.scheduleTask(context, updatedTask)
+                                        } else {
+                                            AlarmScheduler.cancelTask(context, task.id)
+                                        }
+                                    },
+                                    onToggleTodo = { todoId ->
+                                        val updatedTodos = task.todos.map {
+                                            if (it.id == todoId) it.copy(isDone = !it.isDone) else it
+                                        }
+                                        val updatedTask = task.copy(todos = updatedTodos)
+                                        val updatedList = tasks.map { if (it.id == task.id) updatedTask else it }
+                                        persistAndSync(updatedList)
+                                    },
+                                    onEdit = {
+                                        taskBeingEdited = task
+                                        initialTriggerMillisForNewTask = null
+                                        isFormOpen = true
+                                    },
+                                    onTestRingNow = {
+                                        val serviceIntent = Intent(context, AlarmService::class.java).apply {
+                                            putExtra("TASK_ID", task.id)
+                                        }
+                                        ContextCompat.startForegroundService(context, serviceIntent)
+                                    },
+                                    onDelete = {
+                                        AlarmScheduler.cancelTask(context, task.id)
+                                        persistAndSync(tasks.filterNot { it.id == task.id })
+                                    }
+                                )
+                            }
+                            item { Spacer(modifier = Modifier.height(80.dp)) }
+                        }
                     }
                 }
             }
@@ -690,12 +765,13 @@ fun SummaryPill(
     label: String,
     value: String,
     accent: Color,
+    palette: TatkshanaPalette = rememberTatkshanaPalette(ThemeStorage.loadThemeMode(LocalContext.current)),
     selected: Boolean = false,
     onClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = if (selected) accent.copy(alpha = 0.20f) else Color(0xFF1A2234),
+        color = if (selected) accent.copy(alpha = 0.20f) else palette.chipUnselectedBg,
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -721,7 +797,7 @@ fun SummaryPill(
             )
             Text(
                 text = label,
-                color = if (selected) Color(0xFFF8FAFC) else Color(0xFF94A3B8),
+                color = if (selected) palette.textPrimary else palette.textSecondary,
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -741,34 +817,33 @@ private fun buildShortMessagePreview(rawNotes: String, maxChars: Int = 90): Stri
 @Composable
 fun ReminderCard(
     task: ReminderTask,
+    palette: TatkshanaPalette = rememberTatkshanaPalette(ThemeStorage.loadThemeMode(LocalContext.current)),
     onToggleEnabled: (Boolean) -> Unit,
     onToggleTodo: (String) -> Unit,
     onEdit: () -> Unit,
     onTestRingNow: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val priorityColor = priorityAccentColor(task.priority)
+    val priorityColor = priorityAccentColor(task.priority, palette)
 
     val timeOnlyFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
     val dateOnlyFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
     val formatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
-    // Always starts in short form on click-toggle, regardless of active or inactive state
     var isCardExpanded by remember(task.id) { mutableStateOf(false) }
-    // Long notes/meeting details only expand/reduce when the message box itself is clicked
     var isMessageExpanded by remember(task.id) { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (task.isEnabled) Color(0xFF1A2234) else Color(0xFF141B29)
+            containerColor = if (task.isEnabled) palette.cardBg else palette.cardInactiveBg
         ),
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize()
             .border(
                 1.dp,
-                if (task.isEnabled) Color(0xFF334155).copy(alpha = 0.55f) else Color(0xFF263248),
+                if (task.isEnabled) palette.borderColor else palette.borderSubtleColor,
                 RoundedCornerShape(16.dp)
             )
             .clickable { isCardExpanded = !isCardExpanded }
@@ -806,13 +881,13 @@ fun ReminderCard(
                             text = task.title,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (task.isEnabled) Color(0xFFF8FAFC) else Color(0xFFCBD5E1),
+                            color = if (task.isEnabled) palette.textPrimary else palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${dateOnlyFormatter.format(Date(task.triggerTimeMillis))} • ${timeOnlyFormatter.format(Date(task.triggerTimeMillis))}",
-                            color = Color(0xFF38BDF8),
+                            color = palette.accentPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -827,8 +902,11 @@ fun ReminderCard(
                         onToggleEnabled(enabled)
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF06131C),
-                        checkedTrackColor = Color(0xFF38BDF8)
+                        checkedThumbColor = palette.switchThumbChecked,
+                        checkedTrackColor = palette.switchTrackChecked,
+                        uncheckedThumbColor = palette.switchThumbUnchecked,
+                        uncheckedTrackColor = palette.switchTrackUnchecked,
+                        uncheckedBorderColor = palette.switchBorderUnchecked
                     )
                 )
             }
@@ -836,7 +914,7 @@ fun ReminderCard(
             if (!isCardExpanded) {
                 Text(
                     text = if (task.isEnabled) "Active • Tap to expand" else "Inactive • Tap to expand",
-                    color = Color(0xFF64748B),
+                    color = palette.textMuted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(top = 3.dp)
                 )
@@ -853,7 +931,7 @@ fun ReminderCard(
                 }
                 Text(
                     text = scheduleDescription,
-                    color = Color(0xFF38BDF8),
+                    color = palette.accentPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(top = 8.dp)
@@ -861,13 +939,13 @@ fun ReminderCard(
 
                 Text(
                     text = "Stop Rule: ${task.priority.dismissalRule}",
-                    color = Color(0xFFCBD5E1),
+                    color = palette.textSecondary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 3.dp)
                 )
                 Text(
                     text = "Ringtone: ${task.audioFileName}  •  Snooze: ${task.snoozeMinutes}m",
-                    color = Color(0xFF94A3B8),
+                    color = palette.textMuted,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -877,7 +955,7 @@ fun ReminderCard(
                 if (task.priority == PriorityLevel.REMINDER && task.futureRemindersDisabled) {
                     Text(
                         text = "Future reminders turned off for this event",
-                        color = Color(0xFFF87171),
+                        color = palette.accentDanger,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 3.dp)
@@ -887,7 +965,7 @@ fun ReminderCard(
                 if (!task.lastGrade.isNullOrBlank()) {
                     Text(
                         text = "Last Grade: ${task.lastGrade}",
-                        color = Color(0xFF34D399),
+                        color = palette.accentPositive,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 4.dp)
@@ -901,8 +979,8 @@ fun ReminderCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0F1623))
-                            .border(1.dp, Color(0xFF233046), RoundedCornerShape(10.dp))
+                            .background(palette.subtleBoxBg)
+                            .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
                             .clickable(enabled = isLongMessage) {
                                 isMessageExpanded = !isMessageExpanded
                             }
@@ -915,13 +993,13 @@ fun ReminderCard(
                             } else {
                                 buildShortMessagePreview(task.notes, maxChars = 90)
                             },
-                            color = Color(0xFFE2E8F0),
+                            color = palette.textPrimary,
                             fontSize = 12.sp
                         )
                         if (isLongMessage) {
                             Text(
                                 text = if (isMessageExpanded) "▲ Show less" else "▼ Tap message to expand",
-                                color = Color(0xFF38BDF8),
+                                color = palette.accentPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -935,7 +1013,7 @@ fun ReminderCard(
                         text = "Checklist (${task.todos.count { it.isDone }}/${task.todos.size})",
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        color = Color(0xFFF1F5F9)
+                        color = palette.textPrimary
                     )
                     task.todos.forEach { todo ->
                         Row(
@@ -951,7 +1029,7 @@ fun ReminderCard(
                             )
                             Text(
                                 text = todo.text,
-                                color = if (todo.isDone) Color(0xFF64748B) else Color(0xFFF1F5F9),
+                                color = if (todo.isDone) palette.textMuted else palette.textPrimary,
                                 fontSize = 13.sp
                             )
                         }
@@ -967,14 +1045,14 @@ fun ReminderCard(
                     TextButton(onClick = onEdit) {
                         Text(
                             text = "Edit",
-                            color = Color(0xFF38BDF8),
+                            color = palette.accentPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     TextButton(onClick = onDelete) {
                         Text(
                             text = "Delete",
-                            color = Color(0xFFF87171),
+                            color = palette.accentDanger,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -992,9 +1070,12 @@ fun ReminderCard(
     }
 }
 
-fun priorityAccentColor(priority: PriorityLevel): Color = when (priority) {
-    PriorityLevel.ALARM -> Color(0xFF34D399)
-    PriorityLevel.REMINDER -> Color(0xFF60A5FA)
-    PriorityLevel.HIGH -> Color(0xFFFBBF24)
-    PriorityLevel.CRITICAL -> Color(0xFFF87171)
+fun priorityAccentColor(
+    priority: PriorityLevel,
+    palette: TatkshanaPalette? = null
+): Color = when (priority) {
+    PriorityLevel.ALARM -> palette?.accentPositive ?: Color(0xFF34D399)
+    PriorityLevel.REMINDER -> palette?.accentPrimary ?: Color(0xFF60A5FA)
+    PriorityLevel.HIGH -> palette?.accentWarning ?: Color(0xFFFBBF24)
+    PriorityLevel.CRITICAL -> palette?.accentDanger ?: Color(0xFFF87171)
 }

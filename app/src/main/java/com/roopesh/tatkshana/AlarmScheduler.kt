@@ -12,6 +12,7 @@ object AlarmScheduler {
 
     const val EXTRA_IS_REMINDER_LEAD = "IS_REMINDER_LEAD"
     const val EXTRA_REMINDER_LEAD_LABEL = "REMINDER_LEAD_LABEL"
+    const val EXTRA_IS_NOTIFICATION_ONLY = "IS_NOTIFICATION_ONLY"
 
     private fun scheduleExactAlarmClock(
         alarmManager: AlarmManager,
@@ -69,7 +70,8 @@ object AlarmScheduler {
 
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             putExtra("TASK_ID", task.id)
-            putExtra(EXTRA_IS_REMINDER_LEAD, false)
+            putExtra(AlarmScheduler.EXTRA_IS_REMINDER_LEAD, false)
+            putExtra(AlarmScheduler.EXTRA_IS_NOTIFICATION_ONLY, false)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,

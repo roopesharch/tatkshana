@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -95,13 +97,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val BrandBlue = Color(0xFF38BDF8)
-private val AccentGreen = Color(0xFF34D399)
-private val WarningAmber = Color(0xFFFBBF24)
-private val CardSurface = Color(0xFF1A2234)
-private val TextPrimary = Color(0xFFF8FAFC)
-private val TextSecondary = Color(0xFF94A3B8)
-
 private enum class SettingIconType {
     BACK,
     GEAR,
@@ -114,13 +109,14 @@ private enum class SettingIconType {
     FULLSCREEN,
     LAYERS,
     CALENDAR_SYNC,
-    BATTERY
+    BATTERY,
+    THEME
 }
 
 @Composable
 private fun SettingsRowIcon(
     type: SettingIconType,
-    tint: Color = BrandBlue,
+    tint: Color,
     modifier: Modifier = Modifier.size(22.dp)
 ) {
     Canvas(modifier = modifier) {
@@ -389,6 +385,162 @@ private fun SettingsRowIcon(
                     cornerRadius = CornerRadius(2f, 2f)
                 )
             }
+
+            SettingIconType.THEME -> {
+                drawCircle(
+                    color = tint,
+                    radius = size.minDimension * 0.32f,
+                    center = Offset(size.width * 0.50f, size.height * 0.50f),
+                    style = strokeStyle
+                )
+                drawCircle(
+                    color = tint,
+                    radius = size.minDimension * 0.08f,
+                    center = Offset(size.width * 0.40f, size.height * 0.40f)
+                )
+                drawCircle(
+                    color = tint,
+                    radius = size.minDimension * 0.08f,
+                    center = Offset(size.width * 0.60f, size.height * 0.40f)
+                )
+                drawCircle(
+                    color = tint,
+                    radius = size.minDimension * 0.08f,
+                    center = Offset(size.width * 0.42f, size.height * 0.60f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeOptionSwatchCard(
+    mode: AppThemeMode,
+    selected: Boolean,
+    palette: TatkshanaPalette,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (previewBrush, swatchDots, accentTag) = when (mode) {
+        AppThemeMode.LIGHT -> Triple(
+            Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEFF4FA))),
+            listOf(Color(0xFF0284C7), Color(0xFF059669), Color(0xFFD97706)),
+            "Daylight"
+        )
+        AppThemeMode.DARK -> Triple(
+            Brush.linearGradient(listOf(Color(0xFF1A2234), Color(0xFF0B0F17))),
+            listOf(Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFFBBF24)),
+            "Classic"
+        )
+        AppThemeMode.COLORFUL -> Triple(
+            Brush.linearGradient(listOf(Color(0xFF291848), Color(0xFF13363E), Color(0xFF1B2442))),
+            listOf(Color(0xFF38BDF8), Color(0xFFF472B6), Color(0xFFFBBF24)),
+            "Dynamic"
+        )
+    }
+
+    Surface(
+        color = if (selected) palette.accentPrimary.copy(alpha = 0.12f) else palette.subtleBoxBg,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) palette.accentPrimary else palette.borderSubtleColor,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onSelect)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(previewBrush)
+                    .border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) palette.accentPrimary else Color.White.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    swatchDots.forEach { dotColor ->
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp
+                    )
+                    Surface(
+                        color = if (selected) palette.accentPrimary.copy(alpha = 0.18f) else palette.cardBg,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = accentTag,
+                            color = if (selected) palette.accentPrimary else palette.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = mode.subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) palette.accentPrimary else Color.Transparent)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (selected) palette.accentPrimary else palette.textMuted,
+                        shape = CircleShape
+                    )
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(palette.onAccentPrimary)
+                    )
+                }
+            }
         }
     }
 }
@@ -396,6 +548,7 @@ private fun SettingsRowIcon(
 @Composable
 private fun BatteryThresholdStringKnob(
     percent: Int,
+    palette: TatkshanaPalette,
     onPercentChange: (Int) -> Unit,
     onDragFinished: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -428,17 +581,17 @@ private fun BatteryThresholdStringKnob(
         ) {
             Text(
                 text = "Drag string & knob (0–100%)",
-                color = TextSecondary,
+                color = palette.textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
             Surface(
-                color = WarningAmber.copy(alpha = 0.16f),
+                color = palette.accentWarning.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
                     text = "$livePercent%",
-                    color = WarningAmber,
+                    color = palette.accentWarning,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -496,7 +649,7 @@ private fun BatteryThresholdStringKnob(
                 listOf(0, 25, 50, 75, 100).forEach { mark ->
                     val mx = pad + (mark / 100f) * usableWidth
                     drawLine(
-                        color = Color(0xFF475569),
+                        color = palette.textMuted,
                         start = Offset(mx, centerY + 12.dp.toPx()),
                         end = Offset(mx, centerY + 18.dp.toPx()),
                         strokeWidth = 1.5.dp.toPx(),
@@ -523,7 +676,7 @@ private fun BatteryThresholdStringKnob(
                 }
 
                 drawLine(
-                    color = Color(0xFF334155),
+                    color = palette.borderColor,
                     start = Offset(pad, centerY),
                     end = Offset(size.width - pad, centerY),
                     strokeWidth = 2.dp.toPx(),
@@ -532,7 +685,7 @@ private fun BatteryThresholdStringKnob(
 
                 drawPath(
                     path = stringPath,
-                    color = WarningAmber,
+                    color = palette.accentWarning,
                     style = Stroke(
                         width = 3.dp.toPx(),
                         cap = StrokeCap.Round,
@@ -540,28 +693,28 @@ private fun BatteryThresholdStringKnob(
                     )
                 )
 
-                drawCircle(color = Color(0xFF64748B), radius = 4.dp.toPx(), center = Offset(pad, centerY))
-                drawCircle(color = Color(0xFF64748B), radius = 4.dp.toPx(), center = Offset(size.width - pad, centerY))
+                drawCircle(color = palette.textMuted, radius = 4.dp.toPx(), center = Offset(pad, centerY))
+                drawCircle(color = palette.textMuted, radius = 4.dp.toPx(), center = Offset(size.width - pad, centerY))
 
                 val knobRadius = if (isDragging) 14.dp.toPx() else 12.dp.toPx()
                 drawCircle(
-                    color = WarningAmber.copy(alpha = 0.24f),
+                    color = palette.accentWarning.copy(alpha = 0.24f),
                     radius = knobRadius + 5.dp.toPx(),
                     center = Offset(knobX, centerY)
                 )
                 drawCircle(
-                    color = Color(0xFF0F172A),
+                    color = palette.subtleBoxBg,
                     radius = knobRadius,
                     center = Offset(knobX, centerY)
                 )
                 drawCircle(
-                    color = WarningAmber,
+                    color = palette.accentWarning,
                     radius = knobRadius,
                     center = Offset(knobX, centerY),
                     style = Stroke(width = 3.dp.toPx())
                 )
                 drawCircle(
-                    color = WarningAmber,
+                    color = palette.accentWarning,
                     radius = 4.dp.toPx(),
                     center = Offset(knobX, centerY)
                 )
@@ -572,11 +725,11 @@ private fun BatteryThresholdStringKnob(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(text = "0%", color = TextSecondary, fontSize = 10.sp)
-            Text(text = "25%", color = TextSecondary, fontSize = 10.sp)
-            Text(text = "50%", color = TextSecondary, fontSize = 10.sp)
-            Text(text = "75%", color = TextSecondary, fontSize = 10.sp)
-            Text(text = "100%", color = TextSecondary, fontSize = 10.sp)
+            Text(text = "0%", color = palette.textSecondary, fontSize = 10.sp)
+            Text(text = "25%", color = palette.textSecondary, fontSize = 10.sp)
+            Text(text = "50%", color = palette.textSecondary, fontSize = 10.sp)
+            Text(text = "75%", color = palette.textSecondary, fontSize = 10.sp)
+            Text(text = "100%", color = palette.textSecondary, fontSize = 10.sp)
         }
     }
 }
@@ -640,14 +793,18 @@ private fun buildSyncDiagnosticSummary(
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    themeMode: AppThemeMode = ThemeStorage.loadThemeMode(LocalContext.current),
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val palette = rememberTatkshanaPalette(themeMode)
 
     var isPermissionsExpanded by remember { mutableStateOf(false) }
     var isCalendarSyncExpanded by remember { mutableStateOf(false) }
     var isBatteryMonitorExpanded by remember { mutableStateOf(BatteryMonitorStorage.loadConfig(context).enabled) }
+    var isThemeExpanded by remember { mutableStateOf(false) }
 
     var permissionStates by remember { mutableStateOf(readPermissionStates(context)) }
     var hasCalendarPermission by remember { mutableStateOf(GoogleCalendarSync.hasCalendarPermission(context)) }
@@ -745,13 +902,13 @@ fun SettingsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        SettingsRowIcon(type = SettingIconType.BACK, tint = BrandBlue)
+                        SettingsRowIcon(type = SettingIconType.BACK, tint = palette.accentPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF111827),
-                    titleContentColor = TextPrimary,
-                    navigationIconContentColor = BrandBlue
+                    containerColor = palette.topBarBg,
+                    titleContentColor = palette.textPrimary,
+                    navigationIconContentColor = palette.accentPrimary
                 )
             )
         }
@@ -759,11 +916,7 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF0B0F17), Color(0xFF101827))
-                    )
-                )
+                .background(palette.screenGradientBrush())
                 .padding(paddingValues),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -771,11 +924,11 @@ fun SettingsScreen(
             // 1. Expandable Permissions Dropdown Card
             item(key = "permissions_dropdown_card") {
                 Surface(
-                    color = CardSurface,
+                    color = palette.cardBg,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFF334155).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.borderColor, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -785,25 +938,25 @@ fun SettingsScreen(
                                 .clickable { isPermissionsExpanded = !isPermissionsExpanded }
                                 .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
-                            SettingsRowIcon(type = SettingIconType.GEAR, tint = BrandBlue)
+                            SettingsRowIcon(type = SettingIconType.GEAR, tint = palette.accentPrimary)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Permissions",
-                                    color = TextPrimary,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
                                 Text(
                                     text = "$allowedPermissionCount of $totalPermissionCount granted • Tap to ${if (isPermissionsExpanded) "collapse" else "view"}",
-                                    color = TextSecondary,
+                                    color = palette.textSecondary,
                                     fontSize = 12.sp
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             SettingsRowIcon(
                                 type = if (isPermissionsExpanded) SettingIconType.CHEVRON_UP else SettingIconType.CHEVRON_DOWN,
-                                tint = BrandBlue,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -817,7 +970,7 @@ fun SettingsScreen(
                                 HorizontalDivider(
                                     modifier = Modifier.padding(horizontal = 14.dp),
                                     thickness = 0.5.dp,
-                                    color = Color(0xFF263248)
+                                    color = palette.dividerColor
                                 )
                                 val rows = PermissionSettingRow.entries
                                 rows.forEachIndexed { index, row ->
@@ -825,6 +978,7 @@ fun SettingsScreen(
                                     PermissionSwitchRow(
                                         row = row,
                                         checked = isAllowed,
+                                        palette = palette,
                                         onToggle = { turnOn ->
                                             onPermissionSwitchToggled(
                                                 context = context,
@@ -843,7 +997,7 @@ fun SettingsScreen(
                                         HorizontalDivider(
                                             modifier = Modifier.padding(horizontal = 14.dp),
                                             thickness = 0.5.dp,
-                                            color = Color(0xFF263248)
+                                            color = palette.dividerColor
                                         )
                                     }
                                 }
@@ -856,11 +1010,11 @@ fun SettingsScreen(
             // 2. Expandable Google Calendar Sync Dropdown Card
             item(key = "google_calendar_sync_card") {
                 Surface(
-                    color = CardSurface,
+                    color = palette.cardBg,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFF334155).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.borderColor, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -870,12 +1024,12 @@ fun SettingsScreen(
                                 .clickable { isCalendarSyncExpanded = !isCalendarSyncExpanded }
                                 .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
-                            SettingsRowIcon(type = SettingIconType.CALENDAR_SYNC, tint = BrandBlue)
+                            SettingsRowIcon(type = SettingIconType.CALENDAR_SYNC, tint = palette.accentPrimary)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Google Calendar Sync",
-                                    color = TextPrimary,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
@@ -885,14 +1039,14 @@ fun SettingsScreen(
                                     } else {
                                         "Off • Show meetings & events in calendar"
                                     },
-                                    color = if (syncConfig.syncEnabled) AccentGreen else TextSecondary,
+                                    color = if (syncConfig.syncEnabled) palette.accentPositive else palette.textSecondary,
                                     fontSize = 12.sp
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             SettingsRowIcon(
                                 type = if (isCalendarSyncExpanded) SettingIconType.CHEVRON_UP else SettingIconType.CHEVRON_DOWN,
-                                tint = BrandBlue,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -910,7 +1064,7 @@ fun SettingsScreen(
                             ) {
                                 HorizontalDivider(
                                     thickness = 0.5.dp,
-                                    color = Color(0xFF263248)
+                                    color = palette.dividerColor
                                 )
 
                                 Row(
@@ -920,13 +1074,13 @@ fun SettingsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Sync Calendar Events & Meetings",
-                                            color = TextPrimary,
+                                            color = palette.textPrimary,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp
                                         )
                                         Text(
                                             text = "Includes Google Calendar, Zoom, Teams & Meet events on device",
-                                            color = TextSecondary,
+                                            color = palette.textSecondary,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -965,22 +1119,22 @@ fun SettingsScreen(
                                             }
                                         },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFF06131C),
-                                            checkedTrackColor = BrandBlue,
-                                            uncheckedThumbColor = Color(0xFF94A3B8),
-                                            uncheckedTrackColor = Color(0xFF0F1623),
-                                            uncheckedBorderColor = Color(0xFF334155)
+                                            checkedThumbColor = palette.switchThumbChecked,
+                                            checkedTrackColor = palette.switchTrackChecked,
+                                            uncheckedThumbColor = palette.switchThumbUnchecked,
+                                            uncheckedTrackColor = palette.switchTrackUnchecked,
+                                            uncheckedBorderColor = palette.switchBorderUnchecked
                                         )
                                     )
                                 }
 
                                 if (!hasCalendarPermission) {
                                     Surface(
-                                        color = Color(0xFF0F1623),
+                                        color = palette.subtleBoxBg,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .border(1.dp, Color(0xFF263248), RoundedCornerShape(12.dp))
+                                            .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(12.dp))
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -991,7 +1145,7 @@ fun SettingsScreen(
                                         ) {
                                             Text(
                                                 text = "Calendar permission required to read accounts & events.",
-                                                color = TextSecondary,
+                                                color = palette.textSecondary,
                                                 fontSize = 11.sp,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -1001,8 +1155,8 @@ fun SettingsScreen(
                                                     runtimePermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
                                                 },
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = BrandBlue,
-                                                    contentColor = Color(0xFF06131C)
+                                                    containerColor = palette.accentPrimary,
+                                                    contentColor = palette.onAccentPrimary
                                                 ),
                                                 shape = RoundedCornerShape(10.dp),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1039,8 +1193,8 @@ fun SettingsScreen(
                                                     syncConfig = GoogleCalendarSync.loadConfig(context)
                                                 },
                                                 colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = BrandBlue.copy(alpha = 0.22f),
-                                                    selectedLabelColor = BrandBlue
+                                                    selectedContainerColor = palette.accentPrimary.copy(alpha = 0.22f),
+                                                    selectedLabelColor = palette.accentPrimary
                                                 ),
                                                 label = {
                                                     Text(
@@ -1055,11 +1209,11 @@ fun SettingsScreen(
 
                                     if (syncConfig.syncMode == CalendarSyncMode.CUSTOM_ACCOUNTS) {
                                         Surface(
-                                            color = Color(0xFF0F1623),
+                                            color = palette.subtleBoxBg,
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .border(1.dp, Color(0xFF263248), RoundedCornerShape(12.dp))
+                                                .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(12.dp))
                                         ) {
                                             Column(
                                                 modifier = Modifier
@@ -1069,7 +1223,7 @@ fun SettingsScreen(
                                             ) {
                                                 Text(
                                                     text = "Choose Accounts / Calendars on Device",
-                                                    color = TextPrimary,
+                                                    color = palette.textPrimary,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 12.sp
                                                 )
@@ -1077,7 +1231,7 @@ fun SettingsScreen(
                                                 if (deviceAccounts.isEmpty()) {
                                                     Text(
                                                         text = "No calendar accounts found on this device.",
-                                                        color = TextSecondary,
+                                                        color = palette.textSecondary,
                                                         fontSize = 11.sp
                                                     )
                                                 } else {
@@ -1107,16 +1261,16 @@ fun SettingsScreen(
                                                                 checked = checked,
                                                                 onCheckedChange = null,
                                                                 colors = CheckboxDefaults.colors(
-                                                                    checkedColor = BrandBlue,
-                                                                    checkmarkColor = Color(0xFF06131C),
-                                                                    uncheckedColor = TextSecondary
+                                                                    checkedColor = palette.accentPrimary,
+                                                                    checkmarkColor = palette.onAccentPrimary,
+                                                                    uncheckedColor = palette.textSecondary
                                                                 )
                                                             )
                                                             Spacer(modifier = Modifier.width(8.dp))
                                                             Column(modifier = Modifier.weight(1f)) {
                                                                 Text(
                                                                     text = acc.accountName,
-                                                                    color = TextPrimary,
+                                                                    color = palette.textPrimary,
                                                                     fontWeight = FontWeight.SemiBold,
                                                                     fontSize = 12.sp,
                                                                     maxLines = 1,
@@ -1125,7 +1279,7 @@ fun SettingsScreen(
                                                                 if (acc.displayName != acc.accountName) {
                                                                     Text(
                                                                         text = acc.displayName,
-                                                                        color = TextSecondary,
+                                                                        color = palette.textSecondary,
                                                                         fontSize = 11.sp,
                                                                         maxLines = 1,
                                                                         overflow = TextOverflow.Ellipsis
@@ -1146,7 +1300,7 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = "Last sync: $lastSyncLabel",
-                                            color = TextSecondary,
+                                            color = palette.textSecondary,
                                             fontSize = 11.sp,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -1184,8 +1338,8 @@ fun SettingsScreen(
                                                 ).show()
                                             },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = BrandBlue,
-                                                contentColor = Color(0xFF06131C)
+                                                containerColor = palette.accentPrimary,
+                                                contentColor = palette.onAccentPrimary
                                             ),
                                             shape = RoundedCornerShape(10.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1200,15 +1354,15 @@ fun SettingsScreen(
 
                                     if (!lastDiagnosticText.isNullOrBlank()) {
                                         Surface(
-                                            color = Color(0xFF0F1623),
+                                            color = palette.subtleBoxBg,
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .border(1.dp, Color(0xFF263248), RoundedCornerShape(10.dp))
+                                                .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
                                         ) {
                                             Text(
                                                 text = lastDiagnosticText.orEmpty(),
-                                                color = BrandBlue,
+                                                color = palette.accentPrimary,
                                                 fontSize = 11.sp,
                                                 modifier = Modifier.padding(10.dp)
                                             )
@@ -1225,11 +1379,11 @@ fun SettingsScreen(
             item(key = "battery_monitoring_card") {
                 val (currentPct, isChargingNow) = liveBatteryStatus
                 Surface(
-                    color = CardSurface,
+                    color = palette.cardBg,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFF334155).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.borderColor, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -1241,13 +1395,13 @@ fun SettingsScreen(
                         ) {
                             SettingsRowIcon(
                                 type = SettingIconType.BATTERY,
-                                tint = if (batteryConfig.enabled) WarningAmber else BrandBlue
+                                tint = if (batteryConfig.enabled) palette.accentWarning else palette.accentPrimary
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Battery Monitoring",
-                                    color = TextPrimary,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
@@ -1257,7 +1411,7 @@ fun SettingsScreen(
                                     } else {
                                         "Off • Low-battery reminder alerts"
                                     },
-                                    color = if (batteryConfig.enabled) AccentGreen else TextSecondary,
+                                    color = if (batteryConfig.enabled) palette.accentPositive else palette.textSecondary,
                                     fontSize = 12.sp
                                 )
                             }
@@ -1273,11 +1427,11 @@ fun SettingsScreen(
                                     }
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF06131C),
-                                    checkedTrackColor = BrandBlue,
-                                    uncheckedThumbColor = Color(0xFF94A3B8),
-                                    uncheckedTrackColor = Color(0xFF0F1623),
-                                    uncheckedBorderColor = Color(0xFF334155)
+                                    checkedThumbColor = palette.switchThumbChecked,
+                                    checkedTrackColor = palette.switchTrackChecked,
+                                    uncheckedThumbColor = palette.switchThumbUnchecked,
+                                    uncheckedTrackColor = palette.switchTrackUnchecked,
+                                    uncheckedBorderColor = palette.switchBorderUnchecked
                                 )
                             )
                         }
@@ -1295,18 +1449,19 @@ fun SettingsScreen(
                             ) {
                                 HorizontalDivider(
                                     thickness = 0.5.dp,
-                                    color = Color(0xFF263248)
+                                    color = palette.dividerColor
                                 )
 
                                 Text(
                                     text = "Minimum Battery % Alert Limit",
-                                    color = TextPrimary,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
 
                                 BatteryThresholdStringKnob(
                                     percent = batteryConfig.minPercent,
+                                    palette = palette,
                                     onPercentChange = { updatedPct ->
                                         batteryConfig = batteryConfig.copy(minPercent = updatedPct)
                                     },
@@ -1318,11 +1473,11 @@ fun SettingsScreen(
                                 )
 
                                 Surface(
-                                    color = Color(0xFF0F1623),
+                                    color = palette.subtleBoxBg,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFF263248), RoundedCornerShape(12.dp))
+                                        .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(12.dp))
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -1333,29 +1488,29 @@ fun SettingsScreen(
                                         val nextDrop = (batteryConfig.minPercent - 5).coerceAtLeast(0)
                                         Text(
                                             text = "How alerts behave:",
-                                            color = TextPrimary,
+                                            color = palette.textPrimary,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
                                         )
                                         Text(
                                             text = "• Triggers at ${batteryConfig.minPercent}% and again every 5% drop (e.g. ${batteryConfig.minPercent}%, $nextDrop%, ...).",
-                                            color = TextSecondary,
+                                            color = palette.textSecondary,
                                             fontSize = 11.sp
                                         )
                                         Text(
                                             text = "• Alert pop-up runs for 20 seconds with Stop Battery Monitor and Skip for Now options.",
-                                            color = TextSecondary,
+                                            color = palette.textSecondary,
                                             fontSize = 11.sp
                                         )
                                         Text(
                                             text = "• Pauses automatically while plugged in / charging.",
-                                            color = AccentGreen,
+                                            color = palette.accentPositive,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = "Current battery: $currentPct% (${if (isChargingNow) "Charging — alerts paused" else "On battery"})",
-                                            color = if (isChargingNow) AccentGreen else BrandBlue,
+                                            color = if (isChargingNow) palette.accentPositive else palette.accentPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1365,8 +1520,8 @@ fun SettingsScreen(
                                 Button(
                                     onClick = { BatteryMonitorService.triggerTestAlert(context) },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = WarningAmber,
-                                        contentColor = Color(0xFF06131C)
+                                        containerColor = palette.accentWarning,
+                                        contentColor = palette.onAccentPrimary
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -1382,6 +1537,79 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // 4. Expandable Theme Selection Dropdown Card
+            item(key = "theme_selection_card") {
+                Surface(
+                    color = palette.cardBg,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.borderColor, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isThemeExpanded = !isThemeExpanded }
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            SettingsRowIcon(type = SettingIconType.THEME, tint = palette.accentPrimary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "App Theme",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    text = "${themeMode.label} • Tap to ${if (isThemeExpanded) "collapse" else "change theme"}",
+                                    color = palette.accentPrimary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            SettingsRowIcon(
+                                type = if (isThemeExpanded) SettingIconType.CHEVRON_UP else SettingIconType.CHEVRON_DOWN,
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = isThemeExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = palette.dividerColor
+                                )
+
+                                AppThemeMode.entries.forEach { mode ->
+                                    ThemeOptionSwatchCard(
+                                        mode = mode,
+                                        selected = mode == themeMode,
+                                        palette = palette,
+                                        onSelect = {
+                                            ThemeStorage.saveThemeMode(context, mode)
+                                            onThemeModeChange(mode)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1390,6 +1618,7 @@ fun SettingsScreen(
 private fun PermissionSwitchRow(
     row: PermissionSettingRow,
     checked: Boolean,
+    palette: TatkshanaPalette,
     onToggle: (Boolean) -> Unit
 ) {
     Row(
@@ -1398,18 +1627,18 @@ private fun PermissionSwitchRow(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        SettingsRowIcon(type = row.iconType, tint = BrandBlue)
+        SettingsRowIcon(type = row.iconType, tint = palette.accentPrimary)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = row.title,
-                color = TextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
             )
             Text(
                 text = row.subtitle,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 fontSize = 12.sp
             )
         }
@@ -1418,11 +1647,11 @@ private fun PermissionSwitchRow(
             checked = checked,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF06131C),
-                checkedTrackColor = BrandBlue,
-                uncheckedThumbColor = Color(0xFF94A3B8),
-                uncheckedTrackColor = Color(0xFF0F1623),
-                uncheckedBorderColor = Color(0xFF334155)
+                checkedThumbColor = palette.switchThumbChecked,
+                checkedTrackColor = palette.switchTrackChecked,
+                uncheckedThumbColor = palette.switchThumbUnchecked,
+                uncheckedTrackColor = palette.switchTrackUnchecked,
+                uncheckedBorderColor = palette.switchBorderUnchecked
             )
         )
     }
