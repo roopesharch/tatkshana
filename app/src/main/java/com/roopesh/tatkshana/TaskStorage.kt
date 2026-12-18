@@ -74,6 +74,8 @@ object TaskStorage {
                         inactiveMap.remove(taskId)
                         inactiveMapChanged = true
                         tasksPruned = true
+                        HighAlertChallengeStorage.removeForTask(context, taskId)
+                        CriticalProofModeStorage.removeForTask(context, taskId)
                         continue
                     }
                 } else if (inactiveMap.containsKey(taskId)) {
@@ -208,7 +210,6 @@ object TaskStorage {
         val activeIds = tasks.map { it.id }.toSet()
         val inactiveMap = loadInactiveMap(context)
 
-        // Remove stale entries for deleted tasks
         val iterator = inactiveMap.keys.iterator()
         while (iterator.hasNext()) {
             val id = iterator.next()
@@ -227,6 +228,8 @@ object TaskStorage {
             }
         }
 
+        HighAlertChallengeStorage.retainTaskIds(context, activeIds)
+        CriticalProofModeStorage.retainTaskIds(context, activeIds)
         saveInactiveMap(context, inactiveMap)
         saveTasksInternal(context, tasks)
     }
