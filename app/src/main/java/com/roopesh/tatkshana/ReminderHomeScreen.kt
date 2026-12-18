@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,9 +14,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +34,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
@@ -64,6 +69,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +98,79 @@ private enum class HomeTaskFilter(val label: String) {
     ACTIVE("Active"),
     INACTIVE("Inactive"),
     CRITICAL("Critical")
+}
+
+@Composable
+private fun TrashDeleteIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val stroke = Stroke(
+            width = size.minDimension * 0.095f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.18f, size.height * 0.26f),
+            end = Offset(size.width * 0.82f, size.height * 0.26f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round
+        )
+        val lid = Path().apply {
+            moveTo(size.width * 0.36f, size.height * 0.26f)
+            lineTo(size.width * 0.40f, size.height * 0.14f)
+            lineTo(size.width * 0.60f, size.height * 0.14f)
+            lineTo(size.width * 0.64f, size.height * 0.26f)
+        }
+        drawPath(lid, color = tint, style = stroke)
+        val body = Path().apply {
+            moveTo(size.width * 0.26f, size.height * 0.26f)
+            lineTo(size.width * 0.30f, size.height * 0.86f)
+            lineTo(size.width * 0.70f, size.height * 0.86f)
+            lineTo(size.width * 0.74f, size.height * 0.26f)
+        }
+        drawPath(body, color = tint, style = stroke)
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.44f, size.height * 0.40f),
+            end = Offset(size.width * 0.44f, size.height * 0.72f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.56f, size.height * 0.40f),
+            end = Offset(size.width * 0.56f, size.height * 0.72f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun CloseSelectionIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(20.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sw = size.minDimension * 0.11f
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.24f, size.height * 0.24f),
+            end = Offset(size.width * 0.76f, size.height * 0.76f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.76f, size.height * 0.24f),
+            end = Offset(size.width * 0.24f, size.height * 0.76f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+    }
 }
 
 @Composable
@@ -202,6 +283,10 @@ fun TatkshanaApp() {
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var selectedFilter by remember { mutableStateOf(HomeTaskFilter.TOTAL) }
+    var selectedTaskIds by remember { mutableStateOf(setOf<String>()) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    val isSelectionMode = selectedTaskIds.isNotEmpty()
 
     val tasks = remember {
         mutableStateListOf<ReminderTask>().apply {
@@ -237,6 +322,8 @@ fun TatkshanaApp() {
         val fresh = TaskStorage.loadTasks(context)
         tasks.clear()
         tasks.addAll(fresh)
+        val freshIds = fresh.map { it.id }.toSet()
+        selectedTaskIds = selectedTaskIds.intersect(freshIds)
         refreshProofs()
     }
 
@@ -300,6 +387,33 @@ fun TatkshanaApp() {
         val cleanedList = TaskStorage.loadTasks(context)
         tasks.clear()
         tasks.addAll(cleanedList)
+        val cleanedIds = cleanedList.map { it.id }.toSet()
+        selectedTaskIds = selectedTaskIds.intersect(cleanedIds)
+    }
+
+    fun toggleTaskSelection(taskId: String) {
+        selectedTaskIds = if (taskId in selectedTaskIds) {
+            selectedTaskIds - taskId
+        } else {
+            selectedTaskIds + taskId
+        }
+    }
+
+    fun deleteSelectedTasks() {
+        val idsToDelete = selectedTaskIds
+        if (idsToDelete.isEmpty()) return
+        idsToDelete.forEach { id ->
+            AlarmScheduler.cancelTask(context, id)
+        }
+        val remaining = tasks.filterNot { it.id in idsToDelete }
+        selectedTaskIds = emptySet()
+        showBulkDeleteDialog = false
+        persistAndSync(remaining)
+        Toast.makeText(
+            context,
+            "Deleted ${idsToDelete.size} item(s)",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     fun createReminderFromCalendarEvent(event: SyncedCalendarEvent) {
@@ -365,6 +479,11 @@ fun TatkshanaApp() {
     var taskBeingEdited by remember { mutableStateOf<ReminderTask?>(null) }
     var initialTriggerMillisForNewTask by remember { mutableStateOf<Long?>(null) }
 
+    val isHomeActive = !showProofsGallery && !isSettingsOpen && !isCalendarOpen && !isFormOpen
+    BackHandler(enabled = isHomeActive && isSelectionMode) {
+        selectedTaskIds = emptySet()
+    }
+
     val formatter = remember { SimpleDateFormat("dd MMM, hh:mm:ss a", Locale.getDefault()) }
 
     val ringingTaskId = if (AlarmService.isRinging) AlarmService.currentRingingTaskId else null
@@ -386,6 +505,43 @@ fun TatkshanaApp() {
             PastCriticalProofsSheet(
                 proofs = savedProofs.toList(),
                 onDismiss = { showProofsGallery = false }
+            )
+        }
+
+        if (showBulkDeleteDialog && selectedTaskIds.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { showBulkDeleteDialog = false },
+                containerColor = palette.cardBg,
+                title = {
+                    Text(
+                        text = "Delete ${selectedTaskIds.size} selected?",
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                },
+                text = {
+                    Text(
+                        text = "This will cancel their scheduled alarms and permanently remove them.",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { deleteSelectedTasks() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accentDanger,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Delete All", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBulkDeleteDialog = false }) {
+                        Text("Cancel", color = palette.textSecondary)
+                    }
+                }
             )
         }
 
@@ -463,96 +619,151 @@ fun TatkshanaApp() {
                 }
             )
         } else {
+            val filteredTasks = remember(tasks.toList(), selectedFilter) {
+                when (selectedFilter) {
+                    HomeTaskFilter.TOTAL -> tasks.toList()
+                    HomeTaskFilter.ACTIVE -> tasks.filter { it.isEnabled }
+                    HomeTaskFilter.INACTIVE -> tasks.filter { !it.isEnabled }
+                    HomeTaskFilter.CRITICAL -> tasks.filter { it.priority == PriorityLevel.CRITICAL }
+                }
+            }
+            val visibleTaskIds = remember(filteredTasks) { filteredTasks.map { it.id }.toSet() }
+            val allVisibleSelected = visibleTaskIds.isNotEmpty() && selectedTaskIds.containsAll(visibleTaskIds)
+
             Scaffold(
                 topBar = {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = palette.topBarBg,
-                            titleContentColor = palette.textPrimary
-                        ),
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TatkshanaBrandBadge(sizeDp = 36)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                    if (isSelectionMode) {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = palette.elevatedSurfaceBg,
+                                titleContentColor = palette.textPrimary
+                            ),
+                            navigationIcon = {
+                                IconButton(onClick = { selectedTaskIds = emptySet() }) {
+                                    CloseSelectionIcon(tint = palette.textPrimary)
+                                }
+                            },
+                            title = {
+                                Text(
+                                    text = "${selectedTaskIds.size} selected",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp
+                                )
+                            },
+                            actions = {
+                                TextButton(
+                                    onClick = {
+                                        selectedTaskIds = if (allVisibleSelected) {
+                                            selectedTaskIds - visibleTaskIds
+                                        } else {
+                                            selectedTaskIds + visibleTaskIds
+                                        }
+                                    }
+                                ) {
                                     Text(
-                                        text = "Tatkshana",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 19.sp
-                                    )
-                                    Text(
-                                        text = "Priority Alarms & Task Proof",
-                                        fontSize = 10.sp,
-                                        color = palette.textSecondary
+                                        text = if (allVisibleSelected) "Clear" else "Select All",
+                                        color = palette.accentPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
                                     )
                                 }
+                                IconButton(onClick = { showBulkDeleteDialog = true }) {
+                                    TrashDeleteIcon(tint = palette.accentDanger)
+                                }
                             }
-                        },
-                        actions = {
-                            IconButton(onClick = { isSettingsOpen = true }) {
-                                BlueGearIcon(tint = palette.accentPrimary)
+                        )
+                    } else {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = palette.topBarBg,
+                                titleContentColor = palette.textPrimary
+                            ),
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TatkshanaBrandBadge(sizeDp = 36)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "Tatkshana",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 19.sp
+                                        )
+                                        Text(
+                                            text = "Priority Alarms & Task Proof",
+                                            fontSize = 10.sp,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+                            },
+                            actions = {
+                                IconButton(onClick = { isSettingsOpen = true }) {
+                                    BlueGearIcon(tint = palette.accentPrimary)
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 },
                 floatingActionButton = {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 32.dp)
-                    ) {
-                        FloatingActionButton(
-                            onClick = { isCalendarOpen = true },
-                            containerColor = palette.elevatedSurfaceBg,
-                            contentColor = palette.accentPrimary,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.border(
-                                1.dp,
-                                palette.accentPrimary.copy(alpha = 0.55f),
-                                RoundedCornerShape(14.dp)
-                            )
+                    if (!isSelectionMode) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 32.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                            FloatingActionButton(
+                                onClick = { isCalendarOpen = true },
+                                containerColor = palette.elevatedSurfaceBg,
+                                contentColor = palette.accentPrimary,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    palette.accentPrimary.copy(alpha = 0.55f),
+                                    RoundedCornerShape(14.dp)
+                                )
                             ) {
-                                LiveCalendarFabIcon()
-                                Text(
-                                    text = "Calendar",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    LiveCalendarFabIcon()
+                                    Text(
+                                        text = "Calendar",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            if (savedProofs.isNotEmpty()) {
+                                PastProofBottomBarButton(
+                                    onClick = {
+                                        refreshProofs()
+                                        showProofsGallery = true
+                                    }
                                 )
                             }
-                        }
 
-                        if (savedProofs.isNotEmpty()) {
-                            PastProofBottomBarButton(
+                            FloatingActionButton(
                                 onClick = {
-                                    refreshProofs()
-                                    showProofsGallery = true
-                                }
-                            )
-                        }
-
-                        FloatingActionButton(
-                            onClick = {
-                                taskBeingEdited = null
-                                initialTriggerMillisForNewTask = null
-                                isFormOpen = true
-                            },
-                            containerColor = palette.accentPrimary,
-                            contentColor = palette.onAccentPrimary,
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text(
-                                text = "+ New",
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            )
+                                    taskBeingEdited = null
+                                    initialTriggerMillisForNewTask = null
+                                    isFormOpen = true
+                                },
+                                containerColor = palette.accentPrimary,
+                                contentColor = palette.onAccentPrimary,
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(
+                                    text = "+ New",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -662,15 +873,6 @@ fun TatkshanaApp() {
                         )
                     }
 
-                    val filteredTasks = remember(tasks.toList(), selectedFilter) {
-                        when (selectedFilter) {
-                            HomeTaskFilter.TOTAL -> tasks.toList()
-                            HomeTaskFilter.ACTIVE -> tasks.filter { it.isEnabled }
-                            HomeTaskFilter.INACTIVE -> tasks.filter { !it.isEnabled }
-                            HomeTaskFilter.CRITICAL -> tasks.filter { it.priority == PriorityLevel.CRITICAL }
-                        }
-                    }
-
                     if (filteredTasks.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -713,6 +915,10 @@ fun TatkshanaApp() {
                                 ReminderCard(
                                     task = task,
                                     palette = palette,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = task.id in selectedTaskIds,
+                                    onLongPressSelect = { toggleTaskSelection(task.id) },
+                                    onToggleSelect = { toggleTaskSelection(task.id) },
                                     onToggleEnabled = { enabled ->
                                         val updatedTask = task.copy(
                                             isEnabled = enabled,
@@ -814,10 +1020,15 @@ private fun buildShortMessagePreview(rawNotes: String, maxChars: Int = 90): Stri
     return singleLine.take(maxChars).trimEnd() + "…"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReminderCard(
     task: ReminderTask,
     palette: TatkshanaPalette = rememberTatkshanaPalette(ThemeStorage.loadThemeMode(LocalContext.current)),
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongPressSelect: () -> Unit = {},
+    onToggleSelect: () -> Unit = {},
     onToggleEnabled: (Boolean) -> Unit,
     onToggleTodo: (String) -> Unit,
     onEdit: () -> Unit,
@@ -833,25 +1044,45 @@ fun ReminderCard(
     var isCardExpanded by remember(task.id) { mutableStateOf(false) }
     var isMessageExpanded by remember(task.id) { mutableStateOf(false) }
 
+    val cardContainerColor = when {
+        isSelected -> palette.accentPrimary.copy(alpha = 0.14f)
+        task.isEnabled -> palette.cardBg
+        else -> palette.cardInactiveBg
+    }
+    val cardBorderColor = when {
+        isSelected -> palette.accentPrimary
+        task.isEnabled -> palette.borderColor
+        else -> palette.borderSubtleColor
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (task.isEnabled) palette.cardBg else palette.cardInactiveBg
-        ),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor),
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize()
             .border(
-                1.dp,
-                if (task.isEnabled) palette.borderColor else palette.borderSubtleColor,
-                RoundedCornerShape(16.dp)
+                width = if (isSelected) 2.dp else 1.dp,
+                color = cardBorderColor,
+                shape = RoundedCornerShape(16.dp)
             )
-            .clickable { isCardExpanded = !isCardExpanded }
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        onToggleSelect()
+                    } else {
+                        isCardExpanded = !isCardExpanded
+                    }
+                },
+                onLongClick = {
+                    onLongPressSelect()
+                }
+            )
     ) {
         Column(
             modifier = Modifier.padding(
                 horizontal = 14.dp,
-                vertical = if (isCardExpanded) 13.dp else 10.dp
+                vertical = if (isCardExpanded && !isSelectionMode) 13.dp else 10.dp
             )
         ) {
             Row(
@@ -863,6 +1094,18 @@ fun ReminderCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleSelect() },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = palette.accentPrimary,
+                                checkmarkColor = palette.onAccentPrimary,
+                                uncheckedColor = palette.textSecondary
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Surface(
                         color = priorityColor.copy(alpha = 0.16f),
                         shape = CircleShape
@@ -896,174 +1139,178 @@ fun ReminderCard(
                     }
                 }
 
-                Switch(
-                    checked = task.isEnabled,
-                    onCheckedChange = { enabled ->
-                        onToggleEnabled(enabled)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = palette.switchThumbChecked,
-                        checkedTrackColor = palette.switchTrackChecked,
-                        uncheckedThumbColor = palette.switchThumbUnchecked,
-                        uncheckedTrackColor = palette.switchTrackUnchecked,
-                        uncheckedBorderColor = palette.switchBorderUnchecked
+                if (!isSelectionMode) {
+                    Switch(
+                        checked = task.isEnabled,
+                        onCheckedChange = { enabled ->
+                            onToggleEnabled(enabled)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.switchThumbChecked,
+                            checkedTrackColor = palette.switchTrackChecked,
+                            uncheckedThumbColor = palette.switchThumbUnchecked,
+                            uncheckedTrackColor = palette.switchTrackUnchecked,
+                            uncheckedBorderColor = palette.switchBorderUnchecked
+                        )
                     )
-                )
+                }
             }
 
-            if (!isCardExpanded) {
-                Text(
-                    text = if (task.isEnabled) "Active • Tap to expand" else "Inactive • Tap to expand",
-                    color = palette.textMuted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-            } else {
-                val leadSummary = ReminderLeadOption.fromId(task.reminderLeadOptionId).shortSummary
-                val scheduleDescription = when (task.scheduleType) {
-                    ScheduleType.ONE_TIME -> if (task.priority == PriorityLevel.REMINDER) {
-                        "Event ${formatter.format(Date(task.triggerTimeMillis))} • $leadSummary"
-                    } else {
-                        "Once • ${formatter.format(Date(task.triggerTimeMillis))}"
-                    }
-                    ScheduleType.HOURLY_RANGE -> "Every ${task.intervalHours} hr(s) for ${task.durationDays} days • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
-                    ScheduleType.RECURRING_DAYS -> "Every ${task.recurringDays.joinToString(", ")} • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
-                }
-                Text(
-                    text = scheduleDescription,
-                    color = palette.accentPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-
-                Text(
-                    text = "Stop Rule: ${task.priority.dismissalRule}",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-                Text(
-                    text = "Ringtone: ${task.audioFileName}  •  Snooze: ${task.snoozeMinutes}m",
-                    color = palette.textMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-
-                if (task.priority == PriorityLevel.REMINDER && task.futureRemindersDisabled) {
+            if (!isSelectionMode) {
+                if (!isCardExpanded) {
                     Text(
-                        text = "Future reminders turned off for this event",
-                        color = palette.accentDanger,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        text = if (task.isEnabled) "Active • Tap to expand, hold to select" else "Inactive • Tap to expand, hold to select",
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
                         modifier = Modifier.padding(top = 3.dp)
                     )
-                }
-
-                if (!task.lastGrade.isNullOrBlank()) {
+                } else {
+                    val leadSummary = ReminderLeadOption.fromId(task.reminderLeadOptionId).shortSummary
+                    val scheduleDescription = when (task.scheduleType) {
+                        ScheduleType.ONE_TIME -> if (task.priority == PriorityLevel.REMINDER) {
+                            "Event ${formatter.format(Date(task.triggerTimeMillis))} • $leadSummary"
+                        } else {
+                            "Once • ${formatter.format(Date(task.triggerTimeMillis))}"
+                        }
+                        ScheduleType.HOURLY_RANGE -> "Every ${task.intervalHours} hr(s) for ${task.durationDays} days • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
+                        ScheduleType.RECURRING_DAYS -> "Every ${task.recurringDays.joinToString(", ")} • Next: ${formatter.format(Date(task.triggerTimeMillis))}"
+                    }
                     Text(
-                        text = "Last Grade: ${task.lastGrade}",
-                        color = palette.accentPositive,
-                        fontWeight = FontWeight.Bold,
+                        text = scheduleDescription,
+                        color = palette.accentPrimary,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp)
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
-                }
 
-                if (task.notes.isNotBlank()) {
-                    val isLongMessage = task.notes.length > 90 || task.notes.contains("\n")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(
+                    Text(
+                        text = "Stop Rule: ${task.priority.dismissalRule}",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                    Text(
+                        text = "Ringtone: ${task.audioFileName}  •  Snooze: ${task.snoozeMinutes}m",
+                        color = palette.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+
+                    if (task.priority == PriorityLevel.REMINDER && task.futureRemindersDisabled) {
+                        Text(
+                            text = "Future reminders turned off for this event",
+                            color = palette.accentDanger,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                    }
+
+                    if (!task.lastGrade.isNullOrBlank()) {
+                        Text(
+                            text = "Last Grade: ${task.lastGrade}",
+                            color = palette.accentPositive,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    if (task.notes.isNotBlank()) {
+                        val isLongMessage = task.notes.length > 90 || task.notes.contains("\n")
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.subtleBoxBg)
+                                .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
+                                .clickable(enabled = isLongMessage) {
+                                    isMessageExpanded = !isMessageExpanded
+                                }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (!isLongMessage || isMessageExpanded) {
+                                    task.notes
+                                } else {
+                                    buildShortMessagePreview(task.notes, maxChars = 90)
+                                },
+                                color = palette.textPrimary,
+                                fontSize = 12.sp
+                            )
+                            if (isLongMessage) {
+                                Text(
+                                    text = if (isMessageExpanded) "▲ Show less" else "▼ Tap message to expand",
+                                    color = palette.accentPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (task.todos.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Checklist (${task.todos.count { it.isDone }}/${task.todos.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = palette.textPrimary
+                        )
+                        task.todos.forEach { todo ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleTodo(todo.id) }
+                                    .padding(vertical = 1.dp)
+                            ) {
+                                Checkbox(
+                                    checked = todo.isDone,
+                                    onCheckedChange = { onToggleTodo(todo.id) }
+                                )
+                                Text(
+                                    text = todo.text,
+                                    color = if (todo.isDone) palette.textMuted else palette.textPrimary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.End,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.subtleBoxBg)
-                            .border(1.dp, palette.borderSubtleColor, RoundedCornerShape(10.dp))
-                            .clickable(enabled = isLongMessage) {
-                                isMessageExpanded = !isMessageExpanded
-                            }
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(top = 4.dp)
                     ) {
-                        Text(
-                            text = if (!isLongMessage || isMessageExpanded) {
-                                task.notes
-                            } else {
-                                buildShortMessagePreview(task.notes, maxChars = 90)
-                            },
-                            color = palette.textPrimary,
-                            fontSize = 12.sp
-                        )
-                        if (isLongMessage) {
+                        TextButton(onClick = onEdit) {
                             Text(
-                                text = if (isMessageExpanded) "▲ Show less" else "▼ Tap message to expand",
+                                text = "Edit",
                                 color = palette.accentPrimary,
-                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        TextButton(onClick = onDelete) {
+                            Text(
+                                text = "Delete",
+                                color = palette.accentDanger,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                }
 
-                if (task.todos.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Checklist (${task.todos.count { it.isDone }}/${task.todos.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = palette.textPrimary
-                    )
-                    task.todos.forEach { todo ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleTodo(todo.id) }
-                                .padding(vertical = 1.dp)
-                        ) {
-                            Checkbox(
-                                checked = todo.isDone,
-                                onCheckedChange = { onToggleTodo(todo.id) }
-                            )
-                            Text(
-                                text = todo.text,
-                                color = if (todo.isDone) palette.textMuted else palette.textPrimary,
-                                fontSize = 13.sp
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = onTestRingNow,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Ring Now (Test Sound & Stop Gate)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                ) {
-                    TextButton(onClick = onEdit) {
-                        Text(
-                            text = "Edit",
-                            color = palette.accentPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    TextButton(onClick = onDelete) {
-                        Text(
-                            text = "Delete",
-                            color = palette.accentDanger,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onTestRingNow,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Ring Now (Test Sound & Stop Gate)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 }
             }
         }
