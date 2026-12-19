@@ -315,7 +315,8 @@ fun AlarmCalendarScreen(
     onBack: () -> Unit,
     onEditTask: (ReminderTask) -> Unit,
     onCreateForDate: (Long) -> Unit,
-    onSetReminderForEvent: (SyncedCalendarEvent) -> Unit = {}
+    onSetReminderForEvent: (SyncedCalendarEvent) -> Unit = {},
+    onOpenCalendarSyncSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -521,7 +522,14 @@ fun AlarmCalendarScreen(
                     }
                     TextButton(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        onClick = { refreshSyncState() }
+                        onClick = {
+                            val cfg = GoogleCalendarSync.loadConfig(context)
+                            if (!cfg.syncEnabled || !GoogleCalendarSync.hasCalendarPermission(context)) {
+                                onOpenCalendarSyncSettings()
+                            } else {
+                                refreshSyncState()
+                            }
+                        }
                     ) {
                         Text(
                             text = "Sync",

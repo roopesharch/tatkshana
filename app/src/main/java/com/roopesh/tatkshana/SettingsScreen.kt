@@ -55,6 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -795,6 +796,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     themeMode: AppThemeMode = ThemeStorage.loadThemeMode(LocalContext.current),
     onThemeModeChange: (AppThemeMode) -> Unit = {},
+    expandCalendarSyncInitially: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -802,9 +804,15 @@ fun SettingsScreen(
     val palette = rememberTatkshanaPalette(themeMode)
 
     var isPermissionsExpanded by remember { mutableStateOf(false) }
-    var isCalendarSyncExpanded by remember { mutableStateOf(false) }
+    var isCalendarSyncExpanded by remember { mutableStateOf(expandCalendarSyncInitially) }
     var isBatteryMonitorExpanded by remember { mutableStateOf(BatteryMonitorStorage.loadConfig(context).enabled) }
     var isThemeExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(expandCalendarSyncInitially) {
+        if (expandCalendarSyncInitially) {
+            isCalendarSyncExpanded = true
+        }
+    }
 
     var permissionStates by remember { mutableStateOf(readPermissionStates(context)) }
     var hasCalendarPermission by remember { mutableStateOf(GoogleCalendarSync.hasCalendarPermission(context)) }
@@ -921,7 +929,6 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Expandable Permissions Dropdown Card
             item(key = "permissions_dropdown_card") {
                 Surface(
                     color = palette.cardBg,
@@ -1007,7 +1014,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Expandable Google Calendar Sync Dropdown Card
             item(key = "google_calendar_sync_card") {
                 Surface(
                     color = palette.cardBg,
@@ -1375,7 +1381,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Expandable Battery Monitoring Dropdown Card
             item(key = "battery_monitoring_card") {
                 val (currentPct, isChargingNow) = liveBatteryStatus
                 Surface(
@@ -1538,7 +1543,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Expandable Theme Selection Dropdown Card
             item(key = "theme_selection_card") {
                 Surface(
                     color = palette.cardBg,

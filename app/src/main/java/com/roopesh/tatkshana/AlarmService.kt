@@ -300,6 +300,14 @@ class AlarmService : Service() {
         isScreenOffReceiverRegistered = false
     }
 
+    private fun cancelActiveRingingNotification() {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            manager?.cancel(ACTIVE_RINGING_NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun clearRingingState() {
         isRinging = false
         isMediaCaptureActive = false
@@ -310,6 +318,7 @@ class AlarmService : Service() {
         currentRingingTaskId = null
         activeTaskId = null
         activeLeadLabel = null
+        cancelActiveRingingNotification()
     }
 
     private data class OverlayThemeColors(
@@ -800,6 +809,148 @@ class AlarmService : Service() {
         }
     }
 
+    private fun buildActiveRingingNotification(task: ReminderTask): Notification {
+        val fullScreenIntent = Intent(
+            this,
+            AlarmRingingActivity::class.java
+        ).apply {
+            putExtra("TASK_ID", task.id)
+            if (!activeLeadLabel.isNullOrBlank()) {
+                putExtra(AlarmScheduler.EXTRA_REMINDER_LEAD_LABEL, activeLeadLabel)
+            }
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            this,
+            task.id.hashCode(),
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val snoozePageIntent = Intent(
+            this,
+            AlarmRingingActivity::class.java
+        ).apply {
+            putExtra("TASK_ID", task.id)
+            putExtra("FOCUS_SNOOZE", true)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+
+        val snoozePagePendingIntent = PendingIntent.getActivity(
+            this,
+            task.id.hashCode() + 2,
+            snoozePageIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopFutureIntent = Intent(
+            this,
+            AlarmService::class.java
+        ).apply {
+            action = "DISABLE_FUTURE_REMINDERS"
+            putExtra("TASK_ID", task.id)
+        }
+
+        val stopFuturePendingIntent = PendingIntent.getService(
+            this,
+            task.id.hashCode() + 3,
+            stopFutureIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val silenceIntent = Intent(
+            this,
+            AlarmService::class.java
+        ).apply {
+            action = "SILENCE_FROM_POPUP"
+            putExtra("TASK_ID", task.id)
+        }
+
+        val silencePendingIntent = PendingIntent.getService(
+            this,
+            task.id.hashCode() + 1,
+            silenceIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notifTitle = if (task.priority == PriorityLevel.REMINDER && !activeLeadLabel.isNullOrBlank()) {
+            "Tatkshana • Reminder ($activeLeadLabel)"
+        } else {
+            "Tatkshana • ${task.priority.label} Ringing"
+        }
+
+        val notifText = when {
+            task.priority == PriorityLevel.CRITICAL ->
+                "${task.title} — Tap to open proof & dismiss"
+            task.priority == PriorityLevel.HIGH ->
+                "${task.title} — Tap to open challenge & dismiss"
+            task.priority == PriorityLevel.REMINDER && !activeLeadLabel.isNullOrBlank() ->
+                "${task.title} — Tap to open or dismiss"
+            else ->
+                "${task.title} — Tap to open ringing screen & dismiss"
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(notifTitle)
+            .setContentText(notifText)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setContentIntent(fullScreenPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_view,
+                "Open Screen",
+                fullScreenPendingIntent
+            )
+            .addAction(
+                android.R.drawable.ic_lock_idle_alarm,
+                "Snooze ${task.snoozeMinutes}m",
+                snoozePagePendingIntent
+            )
+
+        if (task.priority == PriorityLevel.REMINDER) {
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Turn Off",
+                silencePendingIntent
+            )
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Stop Future",
+                stopFuturePendingIntent
+            )
+        } else if (task.priority == PriorityLevel.ALARM) {
+            builder.addAction(
+                android.R.drawable.ic_lock_silent_mode,
+                "Turn Off",
+                silencePendingIntent
+            )
+        } else if (task.priority == PriorityLevel.HIGH) {
+            builder.addAction(
+                android.R.drawable.ic_lock_silent_mode,
+                "Silent & Open",
+                silencePendingIntent
+            )
+        }
+
+        return builder.build()
+    }
+
     override fun onCreate() {
         super.onCreate()
         registerScreenOffReceiver()
@@ -856,6 +1007,12 @@ class AlarmService : Service() {
                 timeoutHandler.removeCallbacks(stopSoundAfter30sRunnable)
                 removeTopOverlayBanner()
                 pauseSoundForCapture()
+                activeTaskId?.let { id ->
+                    TaskStorage.getTaskById(this, id)?.let { task ->
+                        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        manager?.notify(ACTIVE_RINGING_NOTIFICATION_ID, buildActiveRingingNotification(task))
+                    }
+                }
                 return START_STICKY
             }
 
@@ -863,8 +1020,14 @@ class AlarmService : Service() {
                 isMediaCaptureActive = false
                 val targetTaskId = intent.getStringExtra("TASK_ID") ?: activeTaskId
                 resumeSoundAfterCapture(targetTaskId)
-                if (isRinging && !isRingingUiVisible && !targetTaskId.isNullOrBlank()) {
-                    TaskStorage.getTaskById(this, targetTaskId)?.let { showTopOverlayBanner(it) }
+                if (isRinging && !targetTaskId.isNullOrBlank()) {
+                    TaskStorage.getTaskById(this, targetTaskId)?.let { task ->
+                        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        manager?.notify(ACTIVE_RINGING_NOTIFICATION_ID, buildActiveRingingNotification(task))
+                        if (!isRingingUiVisible) {
+                            showTopOverlayBanner(task)
+                        }
+                    }
                 }
                 return START_STICKY
             }
@@ -929,139 +1092,16 @@ class AlarmService : Service() {
         }
 
         createNotificationChannel()
-
-        val fullScreenIntent = Intent(
-            this,
-            AlarmRingingActivity::class.java
-        ).apply {
-            putExtra("TASK_ID", taskId)
-            if (!activeLeadLabel.isNullOrBlank()) {
-                putExtra(AlarmScheduler.EXTRA_REMINDER_LEAD_LABEL, activeLeadLabel)
-            }
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
-        }
-
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this,
-            taskId.hashCode(),
-            fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val snoozePageIntent = Intent(
-            this,
-            AlarmRingingActivity::class.java
-        ).apply {
-            putExtra("TASK_ID", taskId)
-            putExtra("FOCUS_SNOOZE", true)
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
-        }
-
-        val snoozePagePendingIntent = PendingIntent.getActivity(
-            this,
-            taskId.hashCode() + 2,
-            snoozePageIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopFutureIntent = Intent(
-            this,
-            AlarmService::class.java
-        ).apply {
-            action = "DISABLE_FUTURE_REMINDERS"
-            putExtra("TASK_ID", taskId)
-        }
-
-        val stopFuturePendingIntent = PendingIntent.getService(
-            this,
-            taskId.hashCode() + 3,
-            stopFutureIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val silenceIntent = Intent(
-            this,
-            AlarmService::class.java
-        ).apply {
-            action = "SILENCE_FROM_POPUP"
-            putExtra("TASK_ID", taskId)
-        }
-
-        val silencePendingIntent = PendingIntent.getService(
-            this,
-            taskId.hashCode() + 1,
-            silenceIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notifTitle = if (task.priority == PriorityLevel.REMINDER && !activeLeadLabel.isNullOrBlank()) {
-            "Tatkshana • Reminder ($activeLeadLabel)"
-        } else {
-            "Tatkshana • ${task.priority.label}"
-        }
-
-        val notifText = if (task.priority == PriorityLevel.REMINDER && !activeLeadLabel.isNullOrBlank()) {
-            "${task.title} — ${activeLeadLabel} event"
-        } else {
-            "${task.title} — Tap to open alarm & stop"
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(notifTitle)
-            .setContentText(notifText)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
-            .setContentIntent(fullScreenPendingIntent)
-            .addAction(
-                android.R.drawable.ic_lock_idle_alarm,
-                "Snooze",
-                snoozePagePendingIntent
-            )
-
-        if (task.priority == PriorityLevel.REMINDER) {
-            builder.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                "Turn Off Future Reminders",
-                stopFuturePendingIntent
-            )
-        } else if (task.priority != PriorityLevel.CRITICAL) {
-            val silenceActionLabel = if (task.priority == PriorityLevel.ALARM) {
-                "Turn Off"
-            } else {
-                "Silent & Open"
-            }
-            builder.addAction(
-                android.R.drawable.ic_lock_silent_mode,
-                silenceActionLabel,
-                silencePendingIntent
-            )
-        }
-
-        val notification = builder.build()
+        val notification = buildActiveRingingNotification(task)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
-                1001,
+                ACTIVE_RINGING_NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             )
         } else {
-            startForeground(1001, notification)
+            startForeground(ACTIVE_RINGING_NOTIFICATION_ID, notification)
         }
 
         startAlarmPlayback(task)
@@ -1475,6 +1515,7 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val ACTIVE_RINGING_NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "tatkshana_alarm_channel_v2"
         const val REMINDER_HISTORY_CHANNEL_ID = "tatkshana_reminder_history_channel_v1"
         const val ACTION_MORNING_REMINDER_DIGEST = "com.roopesh.tatkshana.ACTION_MORNING_REMINDER_DIGEST"

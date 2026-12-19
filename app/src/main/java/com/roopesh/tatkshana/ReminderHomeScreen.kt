@@ -476,6 +476,7 @@ fun TatkshanaApp() {
     var isFormOpen by remember { mutableStateOf(false) }
     var isCalendarOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
+    var openCalendarSyncInSettings by remember { mutableStateOf(false) }
     var taskBeingEdited by remember { mutableStateOf<ReminderTask?>(null) }
     var initialTriggerMillisForNewTask by remember { mutableStateOf<Long?>(null) }
 
@@ -547,9 +548,13 @@ fun TatkshanaApp() {
 
         if (isSettingsOpen) {
             SettingsScreen(
-                onBack = { isSettingsOpen = false },
+                onBack = {
+                    isSettingsOpen = false
+                    openCalendarSyncInSettings = false
+                },
                 themeMode = themeMode,
-                onThemeModeChange = { nextMode -> themeMode = nextMode }
+                onThemeModeChange = { nextMode -> themeMode = nextMode },
+                expandCalendarSyncInitially = openCalendarSyncInSettings
             )
         } else if (isCalendarOpen) {
             AlarmCalendarScreen(
@@ -579,6 +584,11 @@ fun TatkshanaApp() {
                 },
                 onSetReminderForEvent = { syncedEvent ->
                     createReminderFromCalendarEvent(syncedEvent)
+                },
+                onOpenCalendarSyncSettings = {
+                    isCalendarOpen = false
+                    openCalendarSyncInSettings = true
+                    isSettingsOpen = true
                 }
             )
         } else if (isFormOpen) {
@@ -697,7 +707,10 @@ fun TatkshanaApp() {
                                 }
                             },
                             actions = {
-                                IconButton(onClick = { isSettingsOpen = true }) {
+                                IconButton(onClick = {
+                                    openCalendarSyncInSettings = false
+                                    isSettingsOpen = true
+                                }) {
                                     BlueGearIcon(tint = palette.accentPrimary)
                                 }
                             }
